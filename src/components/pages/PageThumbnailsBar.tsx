@@ -1,9 +1,11 @@
 import { useProjectStore } from '../../store/useProjectStore';
 import { MAX_PAGES, MIN_PAGES } from '../../models/types';
+import PageThumbnail from './PageThumbnail';
 
 export default function PageThumbnailsBar() {
   const project = useProjectStore((s) => s.project);
   const currentPageIndex = useProjectStore((s) => s.currentPageIndex);
+  const selectedElementIds = useProjectStore((s) => s.selectedElementIds);
   const setCurrentPageIndex = useProjectStore((s) => s.setCurrentPageIndex);
   const addPage = useProjectStore((s) => s.addPage);
   const deletePage = useProjectStore((s) => s.deletePage);
@@ -28,8 +30,16 @@ export default function PageThumbnailsBar() {
     <div className="h-full flex items-center gap-3 px-4 bg-panel border-t border-panel-border overflow-x-auto scrollbar-thin">
       <div className="flex items-center gap-2 shrink-0 pr-3 border-r border-panel-border">
         <span className="font-mono-plex text-[10px] uppercase text-muted">
-          {project.pages.length} pages
+          Page {currentPageIndex + 1}/{project.pages.length}
         </span>
+        {selectedElementIds.length > 0 && (
+          <span
+            title="An element is selected — click any thumbnail to jump to another page, selection will clear automatically."
+            className="font-mono-plex text-[9px] uppercase text-risograph-pink border border-risograph-pink/50 px-1.5 py-0.5"
+          >
+            editing element
+          </span>
+        )}
         <button
           disabled={!canAdd}
           onClick={() => addPage()}
@@ -40,46 +50,19 @@ export default function PageThumbnailsBar() {
       </div>
 
       {project.pages.map((page, idx) => (
-        <div
+        <PageThumbnail
           key={page.id}
-          draggable
+          page={page}
+          index={idx}
+          isActive={idx === currentPageIndex}
+          canDelete={canDelete}
+          onSelect={() => setCurrentPageIndex(idx)}
+          onDuplicate={() => duplicatePage(page.id)}
+          onDelete={() => deletePage(page.id)}
           onDragStart={(e) => handleDragStart(e, idx)}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => handleDrop(e, idx)}
-          onClick={() => setCurrentPageIndex(idx)}
-          className={`group relative shrink-0 w-12 h-[68px] border cursor-pointer flex items-center justify-center ${
-            idx === currentPageIndex
-              ? 'border-risograph-pink'
-              : 'border-panel-border hover:border-muted'
-          }`}
-          style={{ backgroundColor: page.background.color }}
-        >
-          <span className="font-mono-plex text-[10px] text-ink/70">{idx + 1}</span>
-          <div className="absolute -bottom-5 left-0 right-0 flex justify-center gap-1 opacity-0 group-hover:opacity-100">
-            <button
-              title="Duplicate page"
-              onClick={(e) => {
-                e.stopPropagation();
-                duplicatePage(page.id);
-              }}
-              className="text-[8px] font-mono-plex text-muted hover:text-paper"
-            >
-              dup
-            </button>
-            {canDelete && (
-              <button
-                title="Delete page"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  deletePage(page.id);
-                }}
-                className="text-[8px] font-mono-plex text-muted hover:text-risograph-pink"
-              >
-                del
-              </button>
-            )}
-          </div>
-        </div>
+        />
       ))}
     </div>
   );

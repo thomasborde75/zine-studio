@@ -2,13 +2,19 @@ import { useState } from 'react';
 import { layoutPresets } from '../../presets/layoutPresets';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
+import { A5_HEIGHT_MM, A5_WIDTH_MM } from '../../models/types';
 import { nanoid } from 'nanoid';
+
+const TEXT_WIDTH_MM = 90;
+const TEXT_HEIGHT_MM = 30;
+const SHAPE_SIZE_MM = 60;
 
 export default function EditorToolbar() {
   const project = useProjectStore((s) => s.project);
   const currentPageIndex = useProjectStore((s) => s.currentPageIndex);
   const applyPreset = useProjectStore((s) => s.applyPreset);
   const addElement = useProjectStore((s) => s.addElement);
+  const selectElements = useProjectStore((s) => s.selectElements);
   const images = useLibraryStore((s) => s.images);
   const [presetOpen, setPresetOpen] = useState(false);
 
@@ -27,45 +33,56 @@ export default function EditorToolbar() {
 
   function addText() {
     if (!page) return;
+    const id = nanoid();
     addElement(page.id, {
-      id: nanoid(),
+      id,
       type: 'text',
-      text: 'New text',
-      x: 20,
-      y: 20,
-      width: 100,
-      height: 30,
+      text: 'Type something...',
+      // Centered on the page so a freshly added textbox is immediately
+      // visible regardless of what else is already on the page, rather
+      // than tucked away in the top-left corner.
+      x: (A5_WIDTH_MM - TEXT_WIDTH_MM) / 2,
+      y: (A5_HEIGHT_MM - TEXT_HEIGHT_MM) / 2,
+      width: TEXT_WIDTH_MM,
+      height: TEXT_HEIGHT_MM,
       rotation: 0,
-      zIndex: page.elements.length,
-      fontFamily: 'Inter',
+      // Always on top of whatever else is on the page.
+      zIndex: page.elements.length + 1,
+      fontFamily: 'Archivo Black',
       fontWeight: 400,
-      fontSize: 16,
+      fontSize: 22,
       letterSpacing: 0,
       lineHeight: 1.2,
-      align: 'left',
+      align: 'center',
       italic: false,
       uppercase: false,
       color: '#0c0c0c',
     });
+    // Immediately select the new textbox so the Transformer handles show
+    // up around it and the properties panel switches to its controls —
+    // instant visual confirmation that something was just added.
+    selectElements([id]);
   }
 
   function addShape(shapeKind: 'rect' | 'ellipse' | 'line') {
     if (!page) return;
+    const id = nanoid();
     addElement(page.id, {
-      id: nanoid(),
+      id,
       type: 'shape',
       shapeKind,
-      x: 30,
-      y: 30,
-      width: 60,
-      height: 60,
+      x: (A5_WIDTH_MM - SHAPE_SIZE_MM) / 2,
+      y: (A5_HEIGHT_MM - SHAPE_SIZE_MM) / 2,
+      width: SHAPE_SIZE_MM,
+      height: SHAPE_SIZE_MM,
       rotation: 0,
-      zIndex: page.elements.length,
+      zIndex: page.elements.length + 1,
       fill: '#ff3366',
       stroke: 'transparent',
       strokeWidth: 0,
-      points: shapeKind === 'line' ? [0, 0, 60, 0] : undefined,
+      points: shapeKind === 'line' ? [0, 0, SHAPE_SIZE_MM, 0] : undefined,
     });
+    selectElements([id]);
   }
 
   return (

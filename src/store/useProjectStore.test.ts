@@ -72,6 +72,97 @@ describe('useProjectStore — pages', () => {
   });
 });
 
+describe('useProjectStore — structural sharing (performance)', () => {
+  beforeEach(() => {
+    resetStore();
+    useProjectStore.getState().newProject('Perf test', 16);
+  });
+
+  it('editing one page leaves every other page object reference untouched', () => {
+    const store = useProjectStore.getState();
+    const before = store.project!.pages;
+    const targetPageId = before[3].id;
+
+    store.addElement(targetPageId, {
+      id: 'perf-el-1',
+      type: 'shape',
+      shapeKind: 'rect',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      rotation: 0,
+      zIndex: 0,
+      fill: '#000',
+      stroke: 'transparent',
+      strokeWidth: 0,
+    });
+
+    const after = useProjectStore.getState().project!.pages;
+    // The edited page got a new reference...
+    expect(after[3]).not.toBe(before[3]);
+    // ...but every other page kept the exact same object reference, proving
+    // the store does not deep-clone the whole project on every edit.
+    for (let i = 0; i < after.length; i++) {
+      if (i === 3) continue;
+      expect(after[i]).toBe(before[i]);
+    }
+  });
+
+  it('updating an element leaves sibling elements on the same page untouched', () => {
+    const store = useProjectStore.getState();
+    const pageId = store.project!.pages[0].id;
+    store.addElement(pageId, {
+      id: 'sibling-1',
+      type: 'shape',
+      shapeKind: 'rect',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      rotation: 0,
+      zIndex: 0,
+      fill: '#000',
+      stroke: 'transparent',
+      strokeWidth: 0,
+    });
+    store.addElement(pageId, {
+      id: 'sibling-2',
+      type: 'shape',
+      shapeKind: 'rect',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      rotation: 0,
+      zIndex: 1,
+      fill: '#000',
+      stroke: 'transparent',
+      strokeWidth: 0,
+    });
+
+    const siblingBefore = useProjectStore
+      .getState()
+      .project!.pages[0].elements.find((e) => e.id === 'sibling-2');
+
+    store.updateElement(pageId, 'sibling-1', { x: 99 });
+
+    const siblingAfter = useProjectStore
+      .getState()
+      .project!.pages[0].elements.find((e) => e.id === 'sibling-2');
+
+    expect(siblingAfter).toBe(siblingBefore);
+  });
+
+  it('undo restores the exact previous page references (no re-clone)', () => {
+    const store = useProjectStore.getState();
+    const originalPages = store.project!.pages;
+    store.addPage();
+    store.undo();
+    expect(useProjectStore.getState().project!.pages).toBe(originalPages);
+  });
+});
+
 describe('useProjectStore — undo/redo', () => {
   beforeEach(() => {
     resetStore();

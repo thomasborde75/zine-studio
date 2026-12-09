@@ -1,9 +1,13 @@
 /**
  * IndexedDB persistence layer for Zine Studio.
  *
- * Two object stores:
- *  - "projects": serialized ZineProject records (JSON-safe data only).
- *  - "images":   binary image assets (Blob) keyed by asset id, plus metadata.
+ * Three object stores:
+ *  - "projects":    serialized ZineProject records (JSON-safe data only).
+ *  - "images":      binary image assets (Blob) keyed by asset id, plus
+ *                    metadata — these are the untouched originals, used for
+ *                    canvas placement and PDF export.
+ *  - "thumbnails":  small, lossily re-encoded JPEG blobs keyed by asset id,
+ *                    used only for fast photo-library grid rendering.
  *
  * Images are stored separately from project JSON so projects stay small and
  * image bytes are never duplicated or needlessly recompressed.
@@ -13,10 +17,15 @@ import type { ImageAsset, ZineProject } from '../models/types';
 import { normalizeProject } from '../models/types';
 
 const DB_NAME = 'zine-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 interface ImageRecord {
   asset: ImageAsset;
+  blob: Blob;
+}
+
+interface ThumbnailRecord {
+  id: string;
   blob: Blob;
 }
 
@@ -31,6 +40,9 @@ function getDb(): Promise<IDBPDatabase> {
         }
         if (!db.objectStoreNames.contains('images')) {
           db.createObjectStore('images', { keyPath: 'asset.id' });
+        }
+        if (!db.objectStoreNames.contains('thumbnails')) {
+          db.createObjectStore('thumbnails', { keyPath: 'id' });
         }
       },
     });
@@ -79,6 +91,23 @@ export async function listImages(): Promise<ImageRecord[]> {
 export async function deleteImage(id: string): Promise<void> {
   const db = await getDb();
   await db.delete('images', id);
+  await db.delete('thumbnails', id).catch(() => undefined);
+}
+
+export async function saveThumbnail(id: string, blob: Blob): Promise<void> {
+  const db = await getDb();
+  const record: ThumbnailRecord = { id, blob };
+  await db.put('thumbnails', record);
+}
+
+export async function loadThumbnail(id: string): Promise<ThumbnailRecord | undefined> {
+  const db = await getDb();
+  return db.get('thumbnails', id);
+}
+
+export async function listThumbnails(): Promise<ThumbnailRecord[]> {
+  const db = await getDb();
+  return db.getAll('thumbnails');
 }
 
 export async function touchImageLastUsed(id: string): Promise<void> {

@@ -5,8 +5,17 @@ import { defaultEffects } from '../../models/types';
 import { nanoid } from 'nanoid';
 
 export default function PhotoLibraryPanel() {
-  const { images, loading, loadAll, importFiles, removeImage, markUsed, searchQuery, setSearchQuery } =
-    useLibraryStore();
+  const {
+    images,
+    loading,
+    importing,
+    loadAll,
+    importFiles,
+    removeImage,
+    markUsed,
+    searchQuery,
+    setSearchQuery,
+  } = useLibraryStore();
   const project = useProjectStore((s) => s.project);
   const currentPageIndex = useProjectStore((s) => s.currentPageIndex);
   const addElement = useProjectStore((s) => s.addElement);
@@ -107,11 +116,23 @@ export default function PhotoLibraryPanel() {
                 onClick={() => dropOnLibraryPage(img.asset.id)}
                 className="w-12 h-12 shrink-0 border border-panel-border overflow-hidden"
               >
-                <img src={img.objectUrl} className="w-full h-full object-cover" alt="" />
+                <img
+                  src={img.thumbnailUrl}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover"
+                  alt=""
+                />
               </button>
             ))}
           </div>
         </div>
+      )}
+
+      {importing && (
+        <p className="px-4 mt-2 text-[10px] font-mono-plex text-muted">
+          Importing {importing.done}/{importing.total}…
+        </p>
       )}
 
       <div className="flex-1 overflow-y-auto scrollbar-thin px-4 py-4">
@@ -129,7 +150,13 @@ export default function PhotoLibraryPanel() {
               onDragStart={(e) => e.dataTransfer.setData('text/asset-id', img.asset.id)}
               title={`${img.asset.name} — click to add to current page`}
             >
-              <img src={img.objectUrl} className="w-full h-full object-cover" alt={img.asset.name} />
+              <img
+                src={img.thumbnailUrl}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover"
+                alt={img.asset.name}
+              />
               <button
                 onClick={(e) => {
                   e.stopPropagation();

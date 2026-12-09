@@ -21,6 +21,13 @@ redistribute under the OFL.
 | Young Serif        | `young-serif-regular.ttf`            |
 | Fraunces           | `fraunces-regular.ttf`               |
 | Inter              | `inter-regular.ttf`                  |
+| Bungee             | `bungee-regular.ttf`                 |
+| UnifrakturCook     | `unifrakturcook-bold.ttf` (Bold is its only static weight) |
+| Permanent Marker   | `permanent-marker-regular.ttf`       |
+| VT323              | `vt323-regular.ttf`                  |
+| Rubik Glitch       | `rubik-glitch-regular.ttf`           |
+| Rubik Wet Paint    | `rubik-wet-paint-regular.ttf`        |
+| Monoton            | `monoton-regular.ttf`                |
 
 All of the above are distributed under the SIL Open Font License, which
 permits bundling/redistribution. Download them from

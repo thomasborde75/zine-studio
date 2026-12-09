@@ -30,7 +30,7 @@ export default function ImageElementView({
   onChange,
   registerRef,
 }: Props) {
-  const htmlImage = useHTMLImage(src);
+  const htmlImage = useHTMLImage(src, element.assetId);
   const imageRef = useRef<Konva.Image>(null);
 
   const { effects } = element;

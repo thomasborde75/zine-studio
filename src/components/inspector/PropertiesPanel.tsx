@@ -1,9 +1,6 @@
 import { useProjectStore } from '../../store/useProjectStore';
+import { FONT_CATEGORIES } from '../../constants/fonts';
 import type { ImageElement, ShapeElement, TextElement, ZineElement } from '../../models/types';
-
-const DISPLAY_FONTS = ['Anton', 'Archivo Black', 'Syne', 'Bricolage Grotesque', 'Unbounded'];
-const MONO_FONTS = ['IBM Plex Mono', 'Space Mono', 'Special Elite'];
-const EDITORIAL_FONTS = ['Instrument Serif', 'Young Serif', 'Fraunces', 'Inter'];
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -206,30 +203,19 @@ function TextControls({
       <Field label="Font family">
         <select
           className={inputCls}
+          style={{ fontFamily: el.fontFamily }}
           value={el.fontFamily}
           onChange={(e) => patch({ fontFamily: e.target.value })}
         >
-          <optgroup label="Display">
-            {DISPLAY_FONTS.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </optgroup>
-          <optgroup label="Monospace">
-            {MONO_FONTS.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </optgroup>
-          <optgroup label="Editorial">
-            {EDITORIAL_FONTS.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </optgroup>
+          {FONT_CATEGORIES.map((category) => (
+            <optgroup key={category.label} label={category.label}>
+              {category.fonts.map((f) => (
+                <option key={f} value={f} style={{ fontFamily: f }}>
+                  {f}
+                </option>
+              ))}
+            </optgroup>
+          ))}
         </select>
       </Field>
       <div className="grid grid-cols-2 gap-2">

@@ -88,6 +88,26 @@ export async function drawZinePageIntoRegion(
   }
 }
 
+/** Converts a canvas to PNG bytes via the fast binary `toBlob` path, with a
+ * `toDataURL`+`fetch` fallback for environments where `toBlob` isn't
+ * available/working (some test/headless environments never invoke the
+ * `toBlob` callback at all, so this races it against a short timeout
+ * rather than awaiting it unconditionally). Avoids the base64 encode/
+ * decode round-trip that `toDataURL` otherwise requires, which matters a
+ * lot when exporting pages with many large rasterized images. */
+async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<ArrayBuffer | undefined> {
+  if (typeof canvas.toBlob === 'function') {
+    const blob = await Promise.race([
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+    ]);
+    if (blob) return blob.arrayBuffer();
+  }
+  const dataUrl = canvas.toDataURL('image/png');
+  if (!dataUrl || !dataUrl.startsWith('data:')) return undefined;
+  return fetch(dataUrl).then((r) => r.arrayBuffer());
+}
+
 /**
  * Overlays a baked photocopy/film-grain noise texture across the whole
  * page region at a given opacity — the print/export equivalent of the
@@ -104,9 +124,8 @@ async function drawGrainOverlay(
     const widthPx = Math.round((rect.widthPt / 72) * dpi);
     const heightPx = Math.round((rect.heightPt / 72) * dpi);
     const canvas = createGrainCanvas(widthPx, heightPx, 0.35);
-    const dataUrl = canvas.toDataURL('image/png');
-    if (!dataUrl || !dataUrl.startsWith('data:')) return; // no Canvas 2D backend available
-    const pngBytes = await fetch(dataUrl).then((r) => r.arrayBuffer());
+    const pngBytes = await canvasToPngBytes(canvas);
+    if (!pngBytes) return; // no usable Canvas 2D backend in this environment
     const embedded = await pdfDoc.embedPng(pngBytes);
     pdfPage.drawImage(embedded, {
       x: rect.xPt,
@@ -144,8 +163,8 @@ async function drawImageElement(
     outWidthPx,
     outHeightPx,
   );
-  const dataUrl = canvas.toDataURL('image/png');
-  const pngBytes = await fetch(dataUrl).then((r) => r.arrayBuffer());
+  const pngBytes = await canvasToPngBytes(canvas);
+  if (!pngBytes) return; // no usable Canvas 2D backend in this environment
   const embedded = await pdfDoc.embedPng(pngBytes);
 
   pdfPage.drawImage(embedded, {

@@ -5,6 +5,7 @@ import { useLibraryStore } from '../../store/useLibraryStore';
 import { generateReadingPdf } from '../../pdf/readingPdf';
 import { generatePrintPdf } from '../../pdf/printPdf';
 import { exportProjectToZip } from '../../utils/projectPackage';
+import { loadImageCached } from '../../utils/imageCache';
 import { saveAs } from 'file-saver';
 import type { ImageElement } from '../../models/types';
 
@@ -26,8 +27,9 @@ export default function TopBar() {
   if (!project) return null;
 
   async function buildSyncImageProvider() {
-    // Pre-load every referenced image synchronously so canvas drawing has
-    // pixel data ready before PDF generation reads it.
+    // Pre-load every referenced image via the shared decoded-image cache,
+    // so a photo already used on the canvas (or by another export) isn't
+    // fetched/decoded again from scratch.
     const assetIds = new Set<string>();
     for (const page of project!.pages) {
       for (const el of page.elements) {
@@ -38,20 +40,16 @@ export default function TopBar() {
     }
     const loaded = new Map<string, HTMLImageElement>();
     await Promise.all(
-      [...assetIds].map(
-        (id) =>
-          new Promise<void>((resolve) => {
-            const found = images.find((i) => i.asset.id === id);
-            if (!found) return resolve();
-            const img = new Image();
-            img.onload = () => {
-              loaded.set(id, img);
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = found.objectUrl;
-          }),
-      ),
+      [...assetIds].map(async (id) => {
+        const found = images.find((i) => i.asset.id === id);
+        if (!found) return;
+        try {
+          const img = await loadImageCached(id, found.objectUrl);
+          loaded.set(id, img);
+        } catch {
+          // Skip images that fail to load; export continues without them.
+        }
+      }),
     );
     return (assetId: string) => {
       const htmlImage = loaded.get(assetId);

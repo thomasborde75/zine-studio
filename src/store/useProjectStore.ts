@@ -1,6 +1,13 @@
 /**
  * Project store — holds the active ZineProject, selection state, and an
  * undo/redo history stack. Persists to IndexedDB with debounced autosave.
+ *
+ * Performance note: edits use *structural sharing* rather than deep-cloning
+ * the whole project. Only the page(s)/element(s) actually touched get new
+ * object references; every unrelated page keeps the exact same reference
+ * it had before. This makes editing cheap regardless of project size, and
+ * lets consumers (e.g. page thumbnails) cheaply detect "did this specific
+ * page change?" via `===` instead of re-deriving everything on every edit.
  */
 import { create } from 'zustand';
 import { nanoid } from 'nanoid';
@@ -20,10 +27,6 @@ import type { LayoutPreset } from '../presets/layoutPresets';
 
 const HISTORY_LIMIT = 60;
 const AUTOSAVE_DELAY_MS = 800;
-
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
 
 interface ProjectState {
   project: ZineProject | null;
@@ -77,7 +80,31 @@ function scheduleAutosave(get: () => ProjectState) {
   }, AUTOSAVE_DELAY_MS);
 }
 
-/** Pushes current project onto `past` before applying `mutate`, for undo support. */
+/**
+ * Replaces a single page within a project, returning a new project object
+ * and a new `pages` array, but leaving every *other* page's object
+ * reference untouched (structural sharing).
+ */
+function withPage(
+  project: ZineProject,
+  pageId: string,
+  updater: (page: Page) => Page,
+): ZineProject {
+  const idx = project.pages.findIndex((p) => p.id === pageId);
+  if (idx === -1) return project;
+  const nextPages = project.pages.slice();
+  nextPages[idx] = updater(project.pages[idx]);
+  return { ...project, pages: nextPages };
+}
+
+/**
+ * Commits a new project state produced by `mutate` (which must return a
+ * *new* project value — e.g. via `withPage` — rather than mutating the
+ * current one in place) and records the previous project for undo. No
+ * deep-cloning happens here: the previous project is simply the existing
+ * reference, which is safe to keep forever since nothing ever mutates a
+ * committed project in place again.
+ */
 function commit(
   set: (partial: Partial<ProjectState> | ((s: ProjectState) => Partial<ProjectState>)) => void,
   get: () => ProjectState,
@@ -85,11 +112,12 @@ function commit(
 ) {
   const state = get();
   if (!state.project) return;
-  const snapshot = clone(state.project);
-  const nextProject = mutate(clone(state.project));
+  const previous = state.project;
+  const nextProject = mutate(previous);
+  if (nextProject === previous) return; // no-op mutation, nothing changed
   nextProject.updatedAt = Date.now();
 
-  const past = [...state.past, snapshot].slice(-HISTORY_LIMIT);
+  const past = [...state.past, previous].slice(-HISTORY_LIMIT);
   set({ project: nextProject, past, future: [], isDirty: true });
   scheduleAutosave(get);
 }
@@ -120,7 +148,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   loadProject(project: ZineProject) {
     set({
-      project: normalizeProject(clone(project)),
+      project: normalizeProject(project),
       currentPageIndex: 0,
       selectedElementIds: [],
       past: [],
@@ -164,8 +192,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (project.pages.length >= MAX_PAGES) return project;
       const page = createEmptyPage();
       const index = atIndex ?? project.pages.length;
-      project.pages.splice(index, 0, page);
-      return project;
+      const nextPages = project.pages.slice();
+      nextPages.splice(index, 0, page);
+      return { ...project, pages: nextPages };
     });
   },
 
@@ -174,8 +203,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (!project) return;
     if (project.pages.length <= MIN_PAGES) return;
     commit(set, get, (p) => {
-      p.pages = p.pages.filter((pg) => pg.id !== pageId);
-      return p;
+      if (p.pages.length <= MIN_PAGES) return p;
+      return { ...p, pages: p.pages.filter((pg) => pg.id !== pageId) };
     });
     set((state) => ({
       currentPageIndex: Math.min(state.currentPageIndex, (get().project?.pages.length ?? 1) - 1),
@@ -189,107 +218,115 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     commit(set, get, (p) => {
       const idx = p.pages.findIndex((pg) => pg.id === pageId);
       if (idx === -1) return p;
-      const copy: Page = clone(p.pages[idx]);
-      copy.id = nanoid();
-      copy.elements = copy.elements.map((el) => ({ ...el, id: nanoid() }));
-      p.pages.splice(idx + 1, 0, copy);
-      return p;
+      const source = p.pages[idx];
+      const copy: Page = {
+        ...source,
+        id: nanoid(),
+        background: { ...source.background },
+        elements: source.elements.map((el) => ({ ...el, id: nanoid() })),
+      };
+      const nextPages = p.pages.slice();
+      nextPages.splice(idx + 1, 0, copy);
+      return { ...p, pages: nextPages };
     });
   },
 
   reorderPages(fromIndex, toIndex) {
     commit(set, get, (p) => {
-      const [moved] = p.pages.splice(fromIndex, 1);
-      p.pages.splice(toIndex, 0, moved);
-      return p;
+      const nextPages = p.pages.slice();
+      const [moved] = nextPages.splice(fromIndex, 1);
+      nextPages.splice(toIndex, 0, moved);
+      return { ...p, pages: nextPages };
     });
   },
 
   addElement(pageId, element) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (page) page.elements.push(element);
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => ({ ...page, elements: [...page.elements, element] })),
+    );
   },
 
   updateElement(pageId, elementId, patch) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      const el = page?.elements.find((e) => e.id === elementId);
-      if (el) Object.assign(el, patch);
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => {
+        const idx = page.elements.findIndex((e) => e.id === elementId);
+        if (idx === -1) return page;
+        const nextElements = page.elements.slice();
+        nextElements[idx] = { ...nextElements[idx], ...patch } as ZineElement;
+        return { ...page, elements: nextElements };
+      }),
+    );
   },
 
   deleteElements(pageId, elementIds) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (page) page.elements = page.elements.filter((e) => !elementIds.includes(e.id));
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => ({
+        ...page,
+        elements: page.elements.filter((e) => !elementIds.includes(e.id)),
+      })),
+    );
     set({ selectedElementIds: [] });
   },
 
   duplicateElements(pageId, elementIds) {
     const newIds: string[] = [];
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (!page) return p;
-      const copies = page.elements
-        .filter((e) => elementIds.includes(e.id))
-        .map((e) => {
-          const id = nanoid();
-          newIds.push(id);
-          return { ...clone(e), id, x: e.x + 5, y: e.y + 5, zIndex: page.elements.length };
-        });
-      page.elements.push(...copies);
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => {
+        const copies = page.elements
+          .filter((e) => elementIds.includes(e.id))
+          .map((e) => {
+            const id = nanoid();
+            newIds.push(id);
+            return { ...e, id, x: e.x + 5, y: e.y + 5, zIndex: page.elements.length };
+          });
+        return { ...page, elements: [...page.elements, ...copies] };
+      }),
+    );
     set({ selectedElementIds: newIds });
   },
 
   reorderElementZ(pageId, elementId, direction) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (!page) return p;
-      const sorted = [...page.elements].sort((a, b) => a.zIndex - b.zIndex);
-      const idx = sorted.findIndex((e) => e.id === elementId);
-      const swapIdx = direction === 'up' ? idx + 1 : idx - 1;
-      if (idx === -1 || swapIdx < 0 || swapIdx >= sorted.length) return p;
-      const a = sorted[idx];
-      const b = sorted[swapIdx];
-      const tmp = a.zIndex;
-      a.zIndex = b.zIndex;
-      b.zIndex = tmp;
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => {
+        const sorted = [...page.elements].sort((a, b) => a.zIndex - b.zIndex);
+        const idx = sorted.findIndex((e) => e.id === elementId);
+        const swapIdx = direction === 'up' ? idx + 1 : idx - 1;
+        if (idx === -1 || swapIdx < 0 || swapIdx >= sorted.length) return page;
+        const aId = sorted[idx].id;
+        const bId = sorted[swapIdx].id;
+        const aZ = sorted[idx].zIndex;
+        const bZ = sorted[swapIdx].zIndex;
+        return {
+          ...page,
+          elements: page.elements.map((e) => {
+            if (e.id === aId) return { ...e, zIndex: bZ };
+            if (e.id === bId) return { ...e, zIndex: aZ };
+            return e;
+          }),
+        };
+      }),
+    );
   },
 
   applyPreset(pageId, preset, assetIds) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (!page) return p;
-      const built = preset.build(assetIds).map((el, i) => ({ ...el, zIndex: i }));
-      page.elements = built;
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => ({
+        ...page,
+        elements: preset.build(assetIds).map((el, i) => ({ ...el, zIndex: i })),
+      })),
+    );
   },
 
   setPageBackground(pageId, color) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (page) page.background.color = color;
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => ({ ...page, background: { ...page.background, color } })),
+    );
   },
 
   setPageGrain(pageId, patch) {
-    commit(set, get, (p) => {
-      const page = p.pages.find((pg) => pg.id === pageId);
-      if (page) Object.assign(page.background, patch);
-      return p;
-    });
+    commit(set, get, (p) =>
+      withPage(p, pageId, (page) => ({ ...page, background: { ...page.background, ...patch } })),
+    );
   },
 
   undo() {
@@ -300,7 +337,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((state) => ({
       project: previous,
       past: newPast,
-      future: [clone(project), ...state.future].slice(0, HISTORY_LIMIT),
+      future: [project, ...state.future].slice(0, HISTORY_LIMIT),
       isDirty: true,
     }));
     scheduleAutosave(get);
@@ -313,7 +350,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     const newFuture = future.slice(1);
     set((state) => ({
       project: next,
-      past: [...state.past, clone(project)].slice(-HISTORY_LIMIT),
+      past: [...state.past, project].slice(-HISTORY_LIMIT),
       future: newFuture,
       isDirty: true,
     }));

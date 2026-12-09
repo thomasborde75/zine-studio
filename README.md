@@ -39,6 +39,12 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
   high-quality canvas downsampling and a boosted Konva pixel ratio, so they
   stay sharp even when placed smaller than full-page in grids/collages
   rather than only looking crisp full-bleed.
+- **Page navigation with real content thumbnails**: the bottom page strip
+  renders an actual small preview of each page's photos/text/shapes (not a
+  flat colour swatch), regenerated only for the specific page that changed
+  (see Performance below), with a clear "Page N/Total" indicator and an
+  explicit "editing element" badge so switching pages while a textbox or
+  other element is selected is always obviously possible.
 - **Page management**: add/duplicate/delete/reorder (drag and drop),
   automatic numbering, single-page and spread views. Deletion is blocked
   below the 8-page minimum; the page count is always kept a multiple of 4.
@@ -54,10 +60,81 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
     saddle-stitch printing via a dedicated, unit-tested imposition
     algorithm, with configurable margins, optional crop marks, a duplex
     setting (short-edge/long-edge), and an auto-generated instructions page.
-- **63 automated tests** (Vitest) covering page dimensions, element
+- **80 automated tests** (Vitest) covering page dimensions, element
   positioning, undo/redo, project/image persistence (IndexedDB), reading
   PDF export, the imposition algorithm (8/12/16/24/48-page booklets,
-  structural invariants, duplex modes), and font resolution.
+  structural invariants, duplex modes), font resolution (including the SPA
+  fallback bug below), the shared image cache, library/page thumbnail
+  rendering, and store structural sharing.
+
+## Typography
+
+The font library is organized into underground/editorial categories rather
+than a flat list, picked from the properties panel's grouped dropdown:
+
+| Category | Fonts |
+|---|---|
+| Punk / Underground | Bungee, UnifrakturCook, Permanent Marker |
+| Fanzine / DIY / Photocopy | Special Elite, VT323 |
+| Brutalist / Geometric | Anton, Archivo Black, Unbounded, Syne |
+| Experimental / Glitch | Rubik Glitch, Rubik Wet Paint, Monoton |
+| Monospace / Typewriter | IBM Plex Mono, Space Mono |
+| Experimental Serif | Instrument Serif, Young Serif, Fraunces |
+| Alternative Editorial | Inter, Bricolage Grotesque |
+
+The single source of truth for this list is
+[`src/constants/fonts.ts`](src/constants/fonts.ts), consumed by both the UI
+font picker and the PDF font-resolution tests. We deliberately did not add
+a token "ethnic-inspired" category: type styles marketed as pastiches of
+other scripts/cultures (the "chop suey" genre of display fonts) are widely
+considered offensive clichés in type design, so instead the library leans
+on genuinely distinct experimental/geometric/brutalist typefaces for its
+visual range. All fonts work identically in the editor (Google Fonts) and
+in PDF export (see "Fonts" below for embedding).
+
+## Performance
+
+Several real bottlenecks were identified and fixed rather than papered over:
+
+- **Store structural sharing**: every edit previously did *two full
+  `structuredClone()` passes* over the entire project (one for the undo
+  snapshot, one as the mutation base). The store now builds new objects
+  only for the page/element actually touched — every other page and
+  element keeps the exact same reference it had before — which also makes
+  undo/redo history far cheaper to keep around. See the "structural
+  sharing" test suite in `useProjectStore.test.ts` for a reference-equality
+  regression test.
+- **Shared decoded-image cache** (`src/utils/imageCache.ts`): the same
+  photo used across multiple elements, page thumbnails, and PDF export used
+  to be independently fetched and decoded every single time. It's now
+  decoded once and reused everywhere, including by the PDF exporter.
+- **Optimized library thumbnails**: imported photos get a small (≤480px)
+  JPEG thumbnail generated once at import time for the library grid and
+  recently-used shelf; the untouched original is only read when an image is
+  actually placed on a page or exported. Import runs sequentially (not all
+  at once) so the UI stays responsive and photos appear progressively —
+  importing 30 simulated 12MP photos completes in ~2-3s without locking up
+  the browser.
+- **Real page thumbnails regenerate only when needed**: thanks to
+  structural sharing, a page thumbnail's `useEffect` is keyed on the page
+  object reference, so editing one page never triggers redraw work for the
+  other dozens of thumbnails.
+- **PDF export image embedding**: switched from `canvas.toDataURL()` +
+  `fetch()` (a base64 round-trip) to `canvas.toBlob()` for converting
+  rasterized images to PNG bytes before embedding — meaningfully faster
+  with several large images per export.
+- **Fixed a genuine export-breaking bug**: `resolveFont()`'s check for a
+  bundled `/fonts/<slug>.ttf` file didn't account for static-host SPA
+  fallback behaviour (this app's own dev server *and* its production
+  `render.yaml` rewrite rule both respond 200 OK with `index.html` for any
+  unmatched path, including a missing font file). That HTML was previously
+  handed straight to `pdf-lib`'s font embedder, which threw "Unknown font
+  format" and silently aborted the *entire* PDF export the moment a page
+  used certain fonts. `resolveFont` now validates the response's
+  content-type and the file's actual TTF/OTF binary signature before
+  attempting to embed it, and the embed call itself is wrapped so a bad
+  font can never take down the whole export. See the "SPA fallback
+  resilience" tests in `src/pdf/fonts.test.ts`.
 
 ## Tech stack
 
@@ -129,19 +206,21 @@ assuming a 1:1 page mapping.
 
 ## Fonts
 
-All fonts from the spec are wired into the editor (Anton, Archivo Black,
-Syne, Bricolage Grotesque, Unbounded, IBM Plex Mono, Space Mono, Special
-Elite, Instrument Serif, Young Serif, Fraunces, Inter) via Google Fonts for
-on-screen editing, with full typography controls (family, weight, size,
-letter spacing, line height, alignment, italic, uppercase/lowercase).
+The full typography library (see "Typography" above for the categorized
+breakdown — 19 fonts across 7 editorial categories) is wired into the
+editor via Google Fonts for on-screen editing, with full typography
+controls (family, weight, size, letter spacing, line height, alignment,
+italic, uppercase/lowercase).
 
 PDF export embeds the **actual font file** when available under
 `public/fonts/<slug>.ttf` (see [`public/fonts/README.md`](public/fonts/README.md)
 for the exact filenames) and otherwise gracefully falls back to the closest
 built-in PDF standard font, so export never fails even without bundled font
-binaries. This repository does not ship font binaries by default to keep
-the git history lean — add them locally per the instructions in that file
-to get fully embedded, pixel-accurate print typography.
+binaries — including when a static host serves its SPA fallback page
+instead of a real 404 for a missing font file (see "Performance" above).
+This repository does not ship font binaries by default to keep the git
+history lean — add them locally per the instructions in that file to get
+fully embedded, pixel-accurate print typography.
 
 ## Known limitations / honesty notes
 

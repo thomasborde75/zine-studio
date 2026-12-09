@@ -90,3 +90,38 @@ describe('IndexedDB image asset persistence', () => {
     expect(loaded).toBeUndefined();
   });
 });
+
+describe('IndexedDB thumbnail persistence', () => {
+  it('saves and loads a thumbnail blob', async () => {
+    const blob = new Blob(['thumb-bytes'], { type: 'image/jpeg' });
+    await db.saveThumbnail('thumb-asset-1', blob);
+    const loaded = await db.loadThumbnail('thumb-asset-1');
+    expect(loaded?.id).toBe('thumb-asset-1');
+    expect(loaded?.blob).toBeDefined();
+  });
+
+  it('lists all thumbnails', async () => {
+    await db.saveThumbnail('thumb-asset-2', new Blob(['a']));
+    await db.saveThumbnail('thumb-asset-3', new Blob(['b']));
+    const all = await db.listThumbnails();
+    const ids = all.map((t) => t.id);
+    expect(ids).toEqual(expect.arrayContaining(['thumb-asset-2', 'thumb-asset-3']));
+  });
+
+  it('removing an image also removes its thumbnail', async () => {
+    const asset = {
+      id: 'asset-with-thumb',
+      name: 'x.jpg',
+      mimeType: 'image/jpeg',
+      width: 10,
+      height: 10,
+      createdAt: 1,
+      lastUsedAt: 1,
+    };
+    await db.saveImage(asset, new Blob(['orig']));
+    await db.saveThumbnail(asset.id, new Blob(['thumb']));
+    await db.deleteImage(asset.id);
+    const loaded = await db.loadThumbnail(asset.id);
+    expect(loaded).toBeUndefined();
+  });
+});
