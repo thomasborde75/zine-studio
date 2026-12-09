@@ -14,6 +14,8 @@ interface Props {
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
   onChange: (patch: Partial<ImageElement>) => void;
   registerRef: (node: Konva.Group | null) => void;
+  onDragMove?: (e: Konva.KonvaEventObject<DragEvent>) => void;
+  onDragEnd?: () => void;
 }
 
 /**
@@ -31,6 +33,8 @@ export default function ImageElementView({
   onSelect,
   onChange,
   registerRef,
+  onDragMove,
+  onDragEnd,
 }: Props) {
   const htmlImage = useHTMLImage(src, element.assetId);
   const imageRef = useRef<Konva.Image>(null);
@@ -99,6 +103,7 @@ export default function ImageElementView({
         const container = e.target.getStage()?.container();
         if (container) container.style.cursor = 'grabbing';
       }}
+      onDragMove={onDragMove}
       onDragEnd={(e) => {
         const container = e.target.getStage()?.container();
         if (container) container.style.cursor = 'grab';
@@ -106,6 +111,7 @@ export default function ImageElementView({
           x: e.target.x() / (4 * zoom),
           y: e.target.y() / (4 * zoom),
         });
+        onDragEnd?.();
       }}
       onTransformEnd={(e) => {
         const node = e.target;

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Group, Layer, Rect, Stage, Transformer } from 'react-konva';
+import { Group, Layer, Line, Rect, Stage, Transformer } from 'react-konva';
 import Konva from 'konva';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { A5_HEIGHT_MM, A5_WIDTH_MM, type ZineElement } from '../../models/types';
 import { mmToPx } from '../../utils/units';
 import { createGrainTileImage } from '../../utils/grainTexture';
+import { computeSizeSnap, computeSnapPosition, type SnapGuides } from '../../utils/snapping';
 import ImageElementView from './elements/ImageElementView';
 import TextElementView from './elements/TextElementView';
 import ShapeElementView from './elements/ShapeElementView';
@@ -34,6 +35,7 @@ export default function PageCanvas() {
   const nodeRefs = useRef<Map<string, Konva.Node>>(new Map());
   const containerRef = useRef<HTMLDivElement>(null);
   const [grainTileImage, setGrainTileImage] = useState<HTMLImageElement | null>(null);
+  const [snapGuides, setSnapGuides] = useState<SnapGuides>({ v: [], h: [] });
 
   useEffect(() => {
     let cancelled = false;
@@ -138,8 +140,74 @@ export default function PageCanvas() {
   const pageHeightPx = mmToPx(A5_HEIGHT_MM, zoom);
   const stageWidth = pagesToShow.length * pageWidthPx + (pagesToShow.length - 1) * PAGE_GAP_PX;
   const stageHeight = pageHeightPx;
+  const pageGuidesPx: SnapGuides = { v: [0, pageWidthPx / 2, pageWidthPx], h: [0, pageHeightPx / 2, pageHeightPx] };
 
-  function renderElement(pageId: string, el: ZineElement) {
+  /** Sibling element rects (page-local px, same space as node.x()/y()) used as snap targets. */
+  function getSiblingRectsPx(pageId: string, excludeId: string) {
+    const page = project!.pages.find((p) => p.id === pageId);
+    if (!page) return [];
+    return page.elements
+      .filter((e) => e.id !== excludeId)
+      .map((e) => ({
+        left: mmToPx(e.x, zoom),
+        top: mmToPx(e.y, zoom),
+        width: mmToPx(e.width, zoom),
+        height: mmToPx(e.height, zoom),
+      }));
+  }
+
+  /**
+   * Canva-style magnetic alignment: while dragging, snaps the element's
+   * edges/center to sibling edges/centers or the page edges/center, and
+   * shows the matched guide line(s) for as long as the drag continues.
+   */
+  function handleElementDragMove(pageId: string, elementId: string, pIdx: number, node: Konva.Node) {
+    const siblings = getSiblingRectsPx(pageId, elementId);
+    const moving = { left: node.x(), top: node.y(), width: node.width(), height: node.height() };
+    const result = computeSnapPosition(moving, siblings, pageGuidesPx);
+    if (result.dx !== 0) node.x(node.x() + result.dx);
+    if (result.dy !== 0) node.y(node.y() + result.dy);
+    const offsetX = pIdx * (pageWidthPx + PAGE_GAP_PX);
+    setSnapGuides({
+      v: result.guides.v.map((x) => x + offsetX),
+      h: result.guides.h,
+    });
+  }
+
+  function clearSnapGuides() {
+    setSnapGuides({ v: [], h: [] });
+  }
+
+  /**
+   * Canva-style "sticks to the same size": after a resize commits, if the
+   * new width/height is close to another element's on the same page,
+   * snap to that exact size instead of requiring pixel-perfect dragging.
+   */
+  function applySizeSnap<T extends Partial<ZineElement>>(pageId: string, elementId: string, patch: T): T {
+    if (patch.width === undefined && patch.height === undefined) return patch;
+    const page = project!.pages.find((p) => p.id === pageId);
+    if (!page) return patch;
+    const siblings = page.elements.filter((e) => e.id !== elementId);
+    const next = { ...patch };
+    const SIZE_SNAP_THRESHOLD_MM = 3;
+    if (next.width !== undefined) {
+      next.width = computeSizeSnap(
+        next.width,
+        siblings.map((s) => s.width),
+        SIZE_SNAP_THRESHOLD_MM,
+      );
+    }
+    if (next.height !== undefined) {
+      next.height = computeSizeSnap(
+        next.height,
+        siblings.map((s) => s.height),
+        SIZE_SNAP_THRESHOLD_MM,
+      );
+    }
+    return next;
+  }
+
+  function renderElement(pageId: string, el: ZineElement, pIdx: number) {
     const isSelected = selectedElementIds.includes(el.id);
     const onSelect = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
       e.cancelBubble = true;
@@ -157,6 +225,7 @@ export default function PageCanvas() {
       if (node) nodeRefs.current.set(el.id, node);
       else nodeRefs.current.delete(el.id);
     };
+    const onDragMove = (e: Konva.KonvaEventObject<DragEvent>) => handleElementDragMove(pageId, el.id, pIdx, e.target);
 
     if (el.type === 'image') {
       return (
@@ -167,8 +236,10 @@ export default function PageCanvas() {
           zoom={zoom}
           isSelected={isSelected}
           onSelect={onSelect}
-          onChange={(patch) => updateElement(pageId, el.id, patch)}
+          onChange={(patch) => updateElement(pageId, el.id, applySizeSnap(pageId, el.id, patch))}
           registerRef={registerRef as (n: Konva.Group | null) => void}
+          onDragMove={onDragMove}
+          onDragEnd={clearSnapGuides}
         />
       );
     }
@@ -180,8 +251,10 @@ export default function PageCanvas() {
           zoom={zoom}
           isSelected={isSelected}
           onSelect={onSelect}
-          onChange={(patch) => updateElement(pageId, el.id, patch)}
+          onChange={(patch) => updateElement(pageId, el.id, applySizeSnap(pageId, el.id, patch))}
           registerRef={registerRef as (n: Konva.Text | null) => void}
+          onDragMove={onDragMove}
+          onDragEnd={clearSnapGuides}
         />
       );
     }
@@ -192,8 +265,10 @@ export default function PageCanvas() {
         zoom={zoom}
         isSelected={isSelected}
         onSelect={onSelect}
-        onChange={(patch) => updateElement(pageId, el.id, patch)}
+        onChange={(patch) => updateElement(pageId, el.id, applySizeSnap(pageId, el.id, patch))}
         registerRef={registerRef as (n: Konva.Shape | null) => void}
+        onDragMove={onDragMove}
+        onDragEnd={clearSnapGuides}
       />
     );
   }
@@ -201,18 +276,27 @@ export default function PageCanvas() {
   return (
     <div
       ref={containerRef}
-      className="h-full w-full flex items-center justify-center overflow-auto scrollbar-thin bg-[#050505] texture-noise"
+      className="h-full w-full overflow-auto scrollbar-thin bg-[#050505] texture-noise"
     >
-      <Stage
-        width={stageWidth}
-        height={stageHeight}
-        onMouseDown={(e) => {
-          if (e.target === e.target.getStage()) selectElements([]);
-        }}
-        className="shadow-[0_30px_60px_rgba(0,0,0,0.6)]"
-      >
-        <Layer ref={layerRef}>
-          {pagesToShow.map((page, pIdx) => (
+      {/* Inner wrapper only acts as a flex centering box while its content
+          (the Stage) fits in the scroll container's view; once the Stage
+          is larger (e.g. the user zoomed in past the auto-fit level), this
+          wrapper simply grows to match it instead of centering, so the
+          outer overflow-auto container can scroll to every edge rather
+          than clipping part of the page on both sides (a known pitfall of
+          centering an overflowing child directly inside a flex/grid
+          scroll container). */}
+      <div className="min-w-full min-h-full flex items-center justify-center p-6">
+        <Stage
+          width={stageWidth}
+          height={stageHeight}
+          onMouseDown={(e) => {
+            if (e.target === e.target.getStage()) selectElements([]);
+          }}
+          className="shadow-[0_30px_60px_rgba(0,0,0,0.6)]"
+        >
+          <Layer ref={layerRef}>
+            {pagesToShow.map((page, pIdx) => (
             <Rect
               key={page.id}
               x={pIdx * (pageWidthPx + PAGE_GAP_PX)}
@@ -229,7 +313,7 @@ export default function PageCanvas() {
               .sort((a, b) => a.zIndex - b.zIndex)
               .map((el) => (
                 <GroupOffset key={el.id} offsetX={pIdx * (pageWidthPx + PAGE_GAP_PX)}>
-                  {renderElement(page.id, el)}
+                  {renderElement(page.id, el, pIdx)}
                 </GroupOffset>
               )),
           )}
@@ -250,6 +334,26 @@ export default function PageCanvas() {
                 />
               ),
           )}
+          {snapGuides.v.map((x) => (
+            <Line
+              key={`snap-v-${x}`}
+              points={[x, 0, x, stageHeight]}
+              stroke="#ff3366"
+              strokeWidth={1}
+              dash={[4, 4]}
+              listening={false}
+            />
+          ))}
+          {snapGuides.h.map((y) => (
+            <Line
+              key={`snap-h-${y}`}
+              points={[0, y, stageWidth, y]}
+              stroke="#ff3366"
+              strokeWidth={1}
+              dash={[4, 4]}
+              listening={false}
+            />
+          ))}
           <Transformer
             ref={transformerRef}
             rotateEnabled
@@ -260,6 +364,7 @@ export default function PageCanvas() {
           />
         </Layer>
       </Stage>
+      </div>
     </div>
   );
 }

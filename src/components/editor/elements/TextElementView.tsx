@@ -10,6 +10,8 @@ interface Props {
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
   onChange: (patch: Partial<TextElement>) => void;
   registerRef: (node: Konva.Text | null) => void;
+  onDragMove?: (e: Konva.KonvaEventObject<DragEvent>) => void;
+  onDragEnd?: () => void;
 }
 
 export default function TextElementView({
@@ -19,6 +21,8 @@ export default function TextElementView({
   onSelect,
   onChange,
   registerRef,
+  onDragMove,
+  onDragEnd,
 }: Props) {
   const displayText = element.uppercase ? element.text.toUpperCase() : element.text;
 
@@ -55,10 +59,12 @@ export default function TextElementView({
         const container = e.target.getStage()?.container();
         if (container) container.style.cursor = 'grabbing';
       }}
+      onDragMove={onDragMove}
       onDragEnd={(e) => {
         const container = e.target.getStage()?.container();
         if (container) container.style.cursor = 'grab';
         onChange({ x: e.target.x() / (4 * zoom), y: e.target.y() / (4 * zoom) });
+        onDragEnd?.();
       }}
       onTransformEnd={(e) => {
         const node = e.target;

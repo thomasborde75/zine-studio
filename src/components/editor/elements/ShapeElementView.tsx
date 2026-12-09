@@ -10,6 +10,8 @@ interface Props {
   onSelect: (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => void;
   onChange: (patch: Partial<ShapeElement>) => void;
   registerRef: (node: Konva.Shape | null) => void;
+  onDragMove?: (e: Konva.KonvaEventObject<DragEvent>) => void;
+  onDragEnd?: () => void;
 }
 
 export default function ShapeElementView({
@@ -19,6 +21,8 @@ export default function ShapeElementView({
   onSelect,
   onChange,
   registerRef,
+  onDragMove,
+  onDragEnd,
 }: Props) {
   const common = {
     x: mmToPx(element.x, zoom),
@@ -41,10 +45,12 @@ export default function ShapeElementView({
       const container = e.target.getStage()?.container();
       if (container) container.style.cursor = 'grabbing';
     },
+    onDragMove,
     onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
       const container = e.target.getStage()?.container();
       if (container) container.style.cursor = 'grab';
       onChange({ x: e.target.x() / (4 * zoom), y: e.target.y() / (4 * zoom) });
+      onDragEnd?.();
     },
     onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
       const node = e.target;
