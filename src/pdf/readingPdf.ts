@@ -11,6 +11,7 @@ import { collectProjectFontSpecs, preloadFontsFor } from './fonts';
 export async function generateReadingPdf(
   project: ZineProject,
   imageProvider: ImageProvider,
+  onProgress?: (doneCount: number, totalCount: number) => void,
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(project.name);
@@ -23,8 +24,10 @@ export async function generateReadingPdf(
 
   const widthPt = mmToPt(A5_WIDTH_MM);
   const heightPt = mmToPt(A5_HEIGHT_MM);
+  const total = project.pages.length;
 
-  for (const page of project.pages) {
+  for (let i = 0; i < project.pages.length; i++) {
+    const page = project.pages[i];
     const pdfPage = pdfDoc.addPage([widthPt, heightPt]);
     await drawZinePageIntoRegion(
       pdfDoc,
@@ -40,6 +43,7 @@ export async function generateReadingPdf(
       // encode time + file size) versus full print-grade 300dpi.
       { imageDpi: 220 },
     );
+    onProgress?.(i + 1, total);
   }
 
   return pdfDoc.save();

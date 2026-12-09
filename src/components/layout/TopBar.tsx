@@ -15,9 +15,13 @@ import type { ImageElement } from '../../models/types';
  * this, a single stalled `fetch()` with no response could hang the
  * export promise forever, permanently disabling *both* export buttons
  * since the `finally` block that resets `exporting` never gets a chance
- * to run. Capped generously so normal exports are never affected.
+ * to run. Set generously (well beyond what even a large, many-photo
+ * project legitimately needs) so it only ever fires on a genuine stall,
+ * not on normal — if slow — work; per-request font fetches already have
+ * their own much shorter 6s timeout (see fonts.ts), so a flaky network
+ * can't silently eat this whole budget on its own.
  */
-const EXPORT_TIMEOUT_MS = 45000;
+const EXPORT_TIMEOUT_MS = 180000;
 
 function withExportTimeout<T>(promise: Promise<T>): Promise<T> {
   return Promise.race([
@@ -62,6 +66,13 @@ export default function TopBar() {
     const total = assetIds.size;
     let loadedCount = 0;
     const loaded = new Map<string, HTMLImageElement>();
+    // Per-image timeout: a single photo whose blob URL is stale/corrupted
+    // (e.g. referencing an asset IndexedDB has since lost) can leave its
+    // `<img>` never firing either onload or onerror, which would hang
+    // Promise.all — and therefore the *entire* export — forever waiting
+    // on that one photo. Treat a photo that hasn't resolved within 20s as
+    // failed and continue without it, same as any other load failure.
+    const IMAGE_LOAD_TIMEOUT_MS = 20000;
     await Promise.all(
       [...assetIds].map(async (id) => {
         const found = images.find((i) => i.asset.id === id);
@@ -70,10 +81,15 @@ export default function TopBar() {
           return;
         }
         try {
-          const img = await loadImageCached(id, found.objectUrl);
+          const img = await Promise.race([
+            loadImageCached(id, found.objectUrl),
+            new Promise<HTMLImageElement>((_, reject) =>
+              setTimeout(() => reject(new Error('timed out')), IMAGE_LOAD_TIMEOUT_MS),
+            ),
+          ]);
           loaded.set(id, img);
         } catch {
-          // Skip images that fail to load; export continues without them.
+          // Skip images that fail (or time out) loading; export continues without them.
         } finally {
           loadedCount += 1;
           // First export of a session decodes every full-resolution photo
@@ -95,9 +111,15 @@ export default function TopBar() {
   async function exportReadingPdf() {
     setExporting('reading');
     try {
-      const provider = await buildSyncImageProvider();
-      const bytes = await withExportTimeout(generateReadingPdf(project!, provider));
-      saveAs(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-reading.pdf`);
+      await withExportTimeout(
+        (async () => {
+          const provider = await buildSyncImageProvider();
+          const bytes = await generateReadingPdf(project!, provider, (done, total) =>
+            setExportProgress(`Rendering page ${done}/${total}`),
+          );
+          saveAs(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-reading.pdf`);
+        })(),
+      );
     } catch (err) {
       console.error('Reading PDF export failed', err);
       window.alert(
@@ -112,9 +134,15 @@ export default function TopBar() {
   async function exportPrintPdf() {
     setExporting('print');
     try {
-      const provider = await buildSyncImageProvider();
-      const { pdfBytes } = await withExportTimeout(generatePrintPdf(project!, provider));
-      saveAs(new Blob([pdfBytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-print.pdf`);
+      await withExportTimeout(
+        (async () => {
+          const provider = await buildSyncImageProvider();
+          const { pdfBytes } = await generatePrintPdf(project!, provider, undefined, (done, total) =>
+            setExportProgress(`Imposing sheet side ${done}/${total}`),
+          );
+          saveAs(new Blob([pdfBytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-print.pdf`);
+        })(),
+      );
     } catch (err) {
       console.error('Print PDF export failed', err);
       window.alert(

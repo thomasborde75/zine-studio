@@ -70,6 +70,7 @@ export async function generatePrintPdf(
   project: ZineProject,
   imageProvider: ImageProvider,
   overrideSettings?: Partial<PrintSettings>,
+  onProgress?: (doneCount: number, totalCount: number) => void,
 ): Promise<PrintPdfResult> {
   const settings: PrintSettings = { ...project.settings.print, ...overrideSettings };
   const pageCount = project.pages.length;
@@ -93,6 +94,8 @@ export async function generatePrintPdf(
   // parallel (see readingPdf.ts for the same optimization/rationale).
   await preloadFontsFor(pdfDoc, collectProjectFontSpecs(project));
 
+  const totalSides = sheets.length * 2;
+  let sideIndex = 0;
   for (const sheet of sheets) {
     for (const side of [sheet.front, sheet.back] as const) {
       const pdfPage = pdfDoc.addPage([widthPt, heightPt]);
@@ -126,6 +129,8 @@ export async function generatePrintPdf(
       if (settings.cropMarks) {
         drawCropMarks(pdfPage, sheetSize.height, [leftSlot, rightSlot]);
       }
+      sideIndex += 1;
+      onProgress?.(sideIndex, totalSides);
     }
   }
 
