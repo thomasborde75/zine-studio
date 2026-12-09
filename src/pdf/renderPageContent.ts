@@ -206,7 +206,7 @@ async function drawTextElement(
   rect: { xPt: number; yPt: number; widthPt: number; heightPt: number },
   rotationDeg: number,
 ) {
-  const font = await resolveFont(pdfDoc, el.fontFamily);
+  const font = await resolveFont(pdfDoc, el.fontFamily, el.fontWeight, el.italic);
   const text = el.uppercase ? el.text.toUpperCase() : el.text;
   const fontSizePt = el.fontSize * 1.333; // pt-ish sizing consistent with on-screen render
   const lineHeightPt = fontSizePt * el.lineHeight;

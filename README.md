@@ -74,12 +74,24 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
     saddle-stitch printing via a dedicated, unit-tested imposition
     algorithm, with configurable margins, optional crop marks, a duplex
     setting (short-edge/long-edge), and an auto-generated instructions page.
-- **91 automated tests** (Vitest) covering page dimensions, element
+- **92 automated tests** (Vitest) covering page dimensions, element
   positioning, undo/redo, project/image persistence (IndexedDB), reading
   PDF export, the imposition algorithm (8/12/16/24/48-page booklets,
   structural invariants, duplex modes), font resolution (including the SPA
-  fallback bug below), the shared image cache, library/page thumbnail
-  rendering, store structural sharing, and image fit/placement logic.
+  fallback bug and the dynamic Google Fonts embedding below), the shared
+  image cache, library/page thumbnail rendering, store structural sharing,
+  and image fit/placement logic.
+- **Auto-fit page zoom**: the editor automatically computes a zoom level
+  that fits the current page (or spread) snugly in the available canvas
+  area whenever the window is resized or the view mode changes, instead of
+  leaving large blank margins above/below the page. A manual zoom
+  (+/-/percentage) always takes over once the user touches it; a "Fit"
+  button in the top bar resets back to automatic fitting at any time.
+- **Clear, task-oriented export buttons**: the two export actions are
+  explicitly labelled "Export reading PDF (A5)" and "Export print PDF (A4,
+  fold to A5)" in the top bar, so the fold-to-booklet print workflow
+  (print double-sided on A4, fold each sheet in half, stack and staple
+  through the spine) isn't hidden behind generic naming.
 
 ## Typography
 
@@ -226,15 +238,40 @@ editor via Google Fonts for on-screen editing, with full typography
 controls (family, weight, size, letter spacing, line height, alignment,
 italic, uppercase/lowercase).
 
-PDF export embeds the **actual font file** when available under
-`public/fonts/<slug>.ttf` (see [`public/fonts/README.md`](public/fonts/README.md)
-for the exact filenames) and otherwise gracefully falls back to the closest
-built-in PDF standard font, so export never fails even without bundled font
-binaries — including when a static host serves its SPA fallback page
-instead of a real 404 for a missing font file (see "Performance" above).
-This repository does not ship font binaries by default to keep the git
-history lean — add them locally per the instructions in that file to get
-fully embedded, pixel-accurate print typography.
+PDF export resolves and embeds the **actual font file** for the exact
+family/weight/style the user picked, so printed typography matches the
+editor instead of silently falling back to a generic font ("the font
+doesn't stay" bug — now fixed). Resolution order, per
+[`src/pdf/fonts.ts`](src/pdf/fonts.ts):
+
+1. A locally bundled file at `public/fonts/<slug>.ttf`, if present (see
+   [`public/fonts/README.md`](public/fonts/README.md)) — useful for fully
+   offline builds or a specific licensed static file. None are bundled by
+   default, so this step is normally skipped.
+2. A **dynamic fetch of the real font file from Google Fonts' CDN**, using
+   the same CSS2 API the editor's own `<link>` tag already relies on, for
+   the exact family/weight/italic combination in use — no need to
+   pre-bundle dozens of font files. Two non-obvious issues had to be
+   handled here:
+   - Google's CSS2 API only returns CORS headers on combinations it can
+     actually serve; an unsupported weight for a single-static-weight
+     display font (e.g. asking bold-only `UnifrakturCook` for weight 400)
+     fails as an undiagnosable `TypeError: Failed to fetch` rather than a
+     readable error. A `SAFE_DEFAULT_AXIS` map mirrors the exact axis
+     string already proven to work in `index.html` per family, as a
+     guaranteed-good fallback request.
+   - Embedding with `{ subset: true }` (the smaller, faster PDF option)
+     triggers a real bug in `pdf-lib`'s bundled `fontkit` for several
+     variable fonts (`Syne`, `Bricolage Grotesque`, `Fraunces`, and
+     others), throwing from inside an internal async queue in a way that
+     **cannot be caught**, silently hanging the whole export forever. Font
+     embedding therefore always uses `{ subset: false }` (full font
+     program, slightly larger file, but reliable) instead.
+3. The closest built-in PDF standard font (Helvetica/Times/Courier), so
+   export never fails even without network access or bundled font
+   binaries — including when a static host serves its SPA fallback page
+   instead of a real 404 for a missing font file (see "Performance"
+   above).
 
 ## Known limitations / honesty notes
 

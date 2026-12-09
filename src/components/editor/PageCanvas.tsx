@@ -17,6 +17,7 @@ export default function PageCanvas() {
   const currentPageIndex = useProjectStore((s) => s.currentPageIndex);
   const viewMode = useProjectStore((s) => s.viewMode);
   const zoom = useProjectStore((s) => s.zoom);
+  const zoomIsManual = useProjectStore((s) => s.zoomIsManual);
   const selectedElementIds = useProjectStore((s) => s.selectedElementIds);
   const selectElements = useProjectStore((s) => s.selectElements);
   const updateElement = useProjectStore((s) => s.updateElement);
@@ -31,6 +32,7 @@ export default function PageCanvas() {
   const transformerRef = useRef<Konva.Transformer>(null);
   const layerRef = useRef<Konva.Layer>(null);
   const nodeRefs = useRef<Map<string, Konva.Node>>(new Map());
+  const containerRef = useRef<HTMLDivElement>(null);
   const [grainTileImage, setGrainTileImage] = useState<HTMLImageElement | null>(null);
 
   useEffect(() => {
@@ -99,6 +101,37 @@ export default function PageCanvas() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Auto-fit the page(s) to the available viewport so editing never shows
+  // a cropped page or a half-empty canvas by default: the zoom level is
+  // computed from the center panel's actual on-screen size rather than a
+  // fixed 100%. This only runs until the user manually changes zoom
+  // (zoomIsManual) or switches single/spread view (which resets it), so a
+  // deliberate manual zoom is never fought on a later window resize.
+  useEffect(() => {
+    function computeAndApplyFit() {
+      if (useProjectStore.getState().zoomIsManual) return;
+      const el = containerRef.current;
+      if (!el || pagesToShow.length === 0) return;
+      const PADDING_PX = 48;
+      const availW = Math.max(50, el.clientWidth - PADDING_PX);
+      const availH = Math.max(50, el.clientHeight - PADDING_PX);
+      const count = pagesToShow.length;
+      const naturalPageW = mmToPx(A5_WIDTH_MM, 1);
+      const naturalPageH = mmToPx(A5_HEIGHT_MM, 1);
+      const naturalTotalW = count * naturalPageW + (count - 1) * PAGE_GAP_PX;
+      const fitZoom = Math.min(availW / naturalTotalW, availH / naturalPageH);
+      if (Number.isFinite(fitZoom) && fitZoom > 0) {
+        useProjectStore.getState().setAutoFitZoom(fitZoom);
+      }
+    }
+    computeAndApplyFit();
+    const el = containerRef.current;
+    if (!el) return;
+    const resizeObserver = new ResizeObserver(() => computeAndApplyFit());
+    resizeObserver.observe(el);
+    return () => resizeObserver.disconnect();
+  }, [pagesToShow.length, viewMode, zoomIsManual]);
+
   if (!project || pagesToShow.length === 0) return null;
 
   const pageWidthPx = mmToPx(A5_WIDTH_MM, zoom);
@@ -166,7 +199,10 @@ export default function PageCanvas() {
   }
 
   return (
-    <div className="h-full w-full flex items-center justify-center overflow-auto scrollbar-thin bg-[#050505] texture-noise">
+    <div
+      ref={containerRef}
+      className="h-full w-full flex items-center justify-center overflow-auto scrollbar-thin bg-[#050505] texture-noise"
+    >
       <Stage
         width={stageWidth}
         height={stageHeight}

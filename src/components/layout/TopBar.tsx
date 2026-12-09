@@ -19,6 +19,7 @@ export default function TopBar() {
   const setViewMode = useProjectStore((s) => s.setViewMode);
   const zoom = useProjectStore((s) => s.zoom);
   const setZoom = useProjectStore((s) => s.setZoom);
+  const requestAutoFitZoom = useProjectStore((s) => s.requestAutoFitZoom);
   const isDirty = useProjectStore((s) => s.isDirty);
   const saveNow = useProjectStore((s) => s.saveNow);
   const images = useLibraryStore((s) => s.images);
@@ -151,21 +152,30 @@ export default function TopBar() {
           >
             +
           </button>
+          <button
+            onClick={requestAutoFitZoom}
+            title="Fit the whole page in the editor view"
+            className="text-[10px] font-mono-plex uppercase px-2 py-1 border border-panel-border hover:border-paper"
+          >
+            Fit
+          </button>
         </div>
 
         <button
           disabled={exporting !== null}
           onClick={() => void exportReadingPdf()}
+          title="A5 pages in normal reading order, for on-screen viewing — one page at a time"
           className="text-[10px] font-mono-plex uppercase px-3 py-1.5 border border-panel-border hover:border-paper disabled:opacity-40"
         >
-          {exporting === 'reading' ? 'Exporting…' : 'Export reading PDF'}
+          {exporting === 'reading' ? 'Exporting…' : 'Export reading PDF (A5)'}
         </button>
         <button
           disabled={exporting !== null}
           onClick={() => void exportPrintPdf()}
+          title="A4 landscape sheets, automatically imposed — print double-sided, fold and staple down the middle for an A5 booklet"
           className="text-[10px] font-mono-plex uppercase px-3 py-1.5 bg-risograph-pink text-ink hover:brightness-110 disabled:opacity-40"
         >
-          {exporting === 'print' ? 'Imposing…' : 'Export print PDF'}
+          {exporting === 'print' ? 'Imposing…' : 'Export print PDF (A4, fold to A5)'}
         </button>
         <button
           onClick={() => void exportProjectToZip(project)}

@@ -5,14 +5,19 @@
  * src/constants/fonts.ts (Punk/Underground, Fanzine/DIY, Brutalist/
  * Geometric, Experimental/Glitch, Monospace/Typewriter, Experimental
  * Serif, Alternative Editorial) — are loaded from Google Fonts for
- * on-screen editing. For PDF export we attempt to embed the *real* font
- * file so printed typography matches the editor exactly.
+ * on-screen editing. For PDF export we embed the *real* font file so
+ * printed typography matches the editor exactly, instead of silently
+ * falling back to a generic PDF standard font (Helvetica/Times/Courier).
  *
- * Font files are looked up at `/fonts/<slug>.ttf` (see public/fonts). If a
- * project is built without bundling the actual font binaries (for
- * licensing reasons, Google Fonts' OFL fonts can be redistributed — see
- * README "Fonts & licensing"), export gracefully falls back to the closest
- * built-in PDF standard font so export never fails.
+ * Resolution order for a given family/weight/italic combination:
+ *   1. A locally bundled file at `/fonts/<slug>.ttf` (see public/fonts) —
+ *      useful for offline builds or a specific licensed static file.
+ *   2. A dynamic fetch of the actual font file from Google Fonts' CDN
+ *      (the same CSS2 API the editor's <link> tag already uses), so the
+ *      exact family/weight/style the user picked is embedded without
+ *      needing to manually bundle dozens of font files.
+ *   3. The closest built-in PDF standard font, so export never fails even
+ *      if the network is unavailable.
  */
 import { PDFDocument, PDFFont, StandardFonts } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
@@ -43,6 +48,40 @@ const SLUG_MAP: Record<string, string> = {
   'Rubik Glitch': 'rubik-glitch-regular',
   'Rubik Wet Paint': 'rubik-wet-paint-regular',
   Monoton: 'monoton-regular',
+};
+
+/**
+ * Google's CSS2 API only sends `Access-Control-Allow-Origin` on responses
+ * it can actually serve — an unsupported family/weight/style combination
+ * (e.g. asking a bold-only display font like UnifrakturCook for weight
+ * 400) comes back as an error *without* CORS headers, which the browser
+ * then reports to `fetch()` as a generic, undiagnosable "Failed to fetch"
+ * network error rather than a readable 4xx status. A per-family axis
+ * string that's known to always resolve successfully (mirroring exactly
+ * what index.html's own <link> tag requests, which is guaranteed to work
+ * since the page itself renders with it) is used as a guaranteed-valid
+ * last resort before giving up on embedding the real font.
+ */
+const SAFE_DEFAULT_AXIS: Record<string, string> = {
+  Anton: '',
+  'Archivo Black': '',
+  Syne: 'wght@700',
+  'Bricolage Grotesque': 'wght@400',
+  Unbounded: 'wght@400',
+  'IBM Plex Mono': 'wght@400',
+  'Space Mono': 'wght@400',
+  'Special Elite': '',
+  'Instrument Serif': '',
+  'Young Serif': '',
+  Fraunces: 'wght@400',
+  Inter: 'wght@400',
+  Bungee: '',
+  UnifrakturCook: 'wght@700',
+  'Permanent Marker': '',
+  VT323: '',
+  'Rubik Glitch': '',
+  'Rubik Wet Paint': '',
+  Monoton: '',
 };
 
 const STANDARD_FALLBACK: Record<string, StandardFonts> = {
@@ -78,27 +117,31 @@ function ensureFontkit(pdfDoc: PDFDocument) {
 const embeddedCache = new Map<string, PDFFont>();
 
 /**
- * Checks for a valid TTF/OTF binary signature (magic bytes) at the start
- * of the buffer. This matters because SPA static hosts — including this
- * app's own dev server and its production rewrite rule (see render.yaml)
- * — respond to *any* unmatched path with a 200 OK `index.html` rather
- * than a 404, so a missing `/fonts/<slug>.ttf` file would otherwise look
- * like a "successful" fetch of a few KB of HTML, which is not a font.
+ * Checks for a valid TTF/OTF/WOFF/WOFF2 binary signature (magic bytes) at
+ * the start of the buffer. This matters because SPA static hosts —
+ * including this app's own dev server and its production rewrite rule
+ * (see render.yaml) — respond to *any* unmatched path with a 200 OK
+ * `index.html` rather than a 404, so a missing `/fonts/<slug>.ttf` file
+ * would otherwise look like a "successful" fetch of a few KB of HTML,
+ * which is not a font.
  */
 function looksLikeFontBinary(bytes: ArrayBuffer): boolean {
   if (bytes.byteLength < 4) return false;
   const view = new DataView(bytes);
   const tag = view.getUint32(0, false);
-  // 0x00010000 = TrueType, 'OTTO' = OpenType/CFF, 'true'/'ttcf' = other TT variants.
+  // 0x00010000 = TrueType, 'OTTO' = OpenType/CFF, 'true'/'ttcf' = other TT
+  // variants, 'wOFF'/'wOF2' = WOFF/WOFF2 (what Google Fonts actually serves).
   return (
     tag === 0x00010000 ||
     tag === 0x4f54544f /* OTTO */ ||
     tag === 0x74727565 /* true */ ||
-    tag === 0x74746366 /* ttcf */
+    tag === 0x74746366 /* ttcf */ ||
+    tag === 0x774f4646 /* wOFF */ ||
+    tag === 0x774f4632 /* wOF2 */
   );
 }
 
-async function tryFetchFontBytes(slug: string): Promise<ArrayBuffer | undefined> {
+async function tryFetchLocalFontBytes(slug: string): Promise<ArrayBuffer | undefined> {
   try {
     const res = await fetch(`/fonts/${slug}.ttf`);
     if (!res.ok) return undefined;
@@ -113,28 +156,124 @@ async function tryFetchFontBytes(slug: string): Promise<ArrayBuffer | undefined>
 }
 
 /**
- * Resolves a usable embedded PDFFont for the given family, embedding the
- * real font file when available under /fonts, otherwise falling back to a
- * close built-in standard font.
+ * Fetches the actual font file (usually WOFF2) for a given family/weight/
+ * italic combination straight from Google Fonts' CDN — the same CSS the
+ * `<link>` tag in index.html uses for on-screen rendering, parsed to find
+ * the binary font URL rather than relying on a locally bundled copy.
  */
-export async function resolveFont(pdfDoc: PDFDocument, family: string): Promise<PDFFont> {
-  const cacheKey = family;
+async function fetchFontCss(url: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return undefined;
+    return await res.text();
+  } catch {
+    // Google's CSS2 API omits CORS headers on error responses (an
+    // unsupported family/weight/style combo), which the browser reports
+    // to fetch() as an opaque network failure rather than a readable 4xx —
+    // treat it the same as "this request didn't work, try the next one".
+    return undefined;
+  }
+}
+
+function extractFontUrl(css: string): string | undefined {
+  // Google's CSS2 response contains one @font-face block per unicode
+  // subset, each preceded by a comment like `/* latin */`. Prefer the
+  // plain "latin" subset (covers English + most French/Western-European
+  // accented characters) over latin-ext/cyrillic/vietnamese/etc.
+  const blocks = css.split(/(?=\/\*)/g);
+  const latinBlock = blocks.find((b) => /^\/\*\s*latin\s*\*\//.test(b));
+  const chosenBlock = latinBlock ?? blocks[blocks.length - 1] ?? css;
+  const urlMatch = chosenBlock.match(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/);
+  return urlMatch?.[1];
+}
+
+async function tryFetchGoogleFontBytes(
+  family: string,
+  weight: number,
+  italic: boolean,
+): Promise<ArrayBuffer | undefined> {
+  try {
+    const encodedFamily = family.trim().replace(/\s+/g, '+');
+    const requestedAxis = italic ? `ital,wght@1,${weight}` : `wght@${weight}`;
+    const safeAxis = SAFE_DEFAULT_AXIS[family];
+
+    // Try the exact weight/style the user picked first, then fall back to
+    // a per-family axis string that mirrors index.html's own <link> tag
+    // (guaranteed to resolve, since the app itself loads successfully with
+    // it), then finally a bare family name as a last resort. Some families
+    // only ship a single static weight (e.g. UnifrakturCook is bold-only,
+    // Bungee/Monoton are regular-only), so an arbitrary requested weight
+    // can legitimately be unavailable — this cascade ensures a valid,
+    // CORS-permitted request is always attempted before giving up.
+    const candidateUrls = [
+      `https://fonts.googleapis.com/css2?family=${encodedFamily}:${requestedAxis}&display=swap`,
+      safeAxis !== undefined
+        ? safeAxis
+          ? `https://fonts.googleapis.com/css2?family=${encodedFamily}:${safeAxis}&display=swap`
+          : `https://fonts.googleapis.com/css2?family=${encodedFamily}&display=swap`
+        : undefined,
+      `https://fonts.googleapis.com/css2?family=${encodedFamily}&display=swap`,
+    ].filter((u): u is string => !!u);
+
+    let fontUrl: string | undefined;
+    for (const url of candidateUrls) {
+      const css = await fetchFontCss(url);
+      if (!css) continue;
+      fontUrl = extractFontUrl(css);
+      if (fontUrl) break;
+    }
+    if (!fontUrl) return undefined;
+
+    const fontRes = await fetch(fontUrl);
+    if (!fontRes.ok) return undefined;
+    const bytes = await fontRes.arrayBuffer();
+    if (!looksLikeFontBinary(bytes)) return undefined;
+    return bytes;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolves a usable embedded PDFFont for the given family/weight/italic
+ * combination: a locally bundled file first, then a live fetch from
+ * Google Fonts, then a close built-in standard font so export never fails.
+ */
+export async function resolveFont(
+  pdfDoc: PDFDocument,
+  family: string,
+  weight = 400,
+  italic = false,
+): Promise<PDFFont> {
+  const cacheKey = `${family}__${weight}__${italic}`;
   const cached = embeddedCache.get(cacheKey);
   if (cached) return cached;
 
   const slug = SLUG_MAP[family];
-  if (slug) {
-    const bytes = await tryFetchFontBytes(slug);
-    if (bytes) {
-      try {
-        ensureFontkit(pdfDoc);
-        const font = await pdfDoc.embedFont(bytes, { subset: true });
-        embeddedCache.set(cacheKey, font);
-        return font;
-      } catch {
-        // Malformed/unexpected font bytes — fall through to the standard
-        // font below rather than failing the whole export.
-      }
+  const localBytes = slug ? await tryFetchLocalFontBytes(slug) : undefined;
+  const googleBytes = localBytes ? undefined : await tryFetchGoogleFontBytes(family, weight, italic);
+  const bytes = localBytes ?? googleBytes;
+
+  if (bytes) {
+    try {
+      // Deliberately *not* using `{ subset: true }`: pdf-lib's bundled
+      // fontkit has a real bug subsetting certain variable fonts served
+      // by Google Fonts (Syne/Unbounded/Fraunces and others all triggered
+      // an "Index out of range" crash while encoding the reduced glyph
+      // set) — and critically, that error is thrown from an internal
+      // async queue outside the awaited promise chain, so it can't be
+      // reliably caught with try/catch and silently hangs the whole PDF
+      // export instead of just failing this one font. Embedding the full,
+      // non-subset font program uses the entirely separate (and correct)
+      // CustomFontEmbedder code path, trading some file size for
+      // reliability.
+      ensureFontkit(pdfDoc);
+      const font = await pdfDoc.embedFont(bytes, { subset: false });
+      embeddedCache.set(cacheKey, font);
+      return font;
+    } catch {
+      // Malformed/unexpected font bytes — fall through to the standard
+      // font below rather than failing the whole export.
     }
   }
 

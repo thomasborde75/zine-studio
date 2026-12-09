@@ -34,6 +34,10 @@ interface ProjectState {
   selectedElementIds: string[];
   viewMode: 'single' | 'spread';
   zoom: number;
+  /** True once the user has explicitly changed zoom (+/-), so the
+   * auto-fit-to-viewport logic in PageCanvas stops overriding their
+   * choice until they switch single/spread view. */
+  zoomIsManual: boolean;
   past: ZineProject[];
   future: ZineProject[];
   isDirty: boolean;
@@ -46,6 +50,8 @@ interface ProjectState {
   setCurrentPageIndex: (i: number) => void;
   setViewMode: (mode: 'single' | 'spread') => void;
   setZoom: (z: number) => void;
+  requestAutoFitZoom: () => void;
+  setAutoFitZoom: (z: number) => void;
 
   selectElements: (ids: string[]) => void;
   clearSelection: () => void;
@@ -128,6 +134,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   selectedElementIds: [],
   viewMode: 'single',
   zoom: 1,
+  zoomIsManual: false,
   past: [],
   future: [],
   isDirty: false,
@@ -142,6 +149,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       past: [],
       future: [],
       isDirty: true,
+      zoomIsManual: false,
     });
     void db.saveProject(project);
   },
@@ -154,6 +162,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       past: [],
       future: [],
       isDirty: false,
+      zoomIsManual: false,
     });
   },
 
@@ -172,11 +181,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   setViewMode(mode) {
-    set({ viewMode: mode });
+    // Switching single/spread changes how many pages must fit the
+    // viewport, so let PageCanvas's auto-fit logic choose a fresh zoom
+    // again rather than keeping whatever the user had set manually before.
+    set({ viewMode: mode, zoomIsManual: false });
   },
 
   setZoom(z) {
+    set({ zoom: Math.max(0.1, Math.min(z, 4)), zoomIsManual: true });
+  },
+
+  setAutoFitZoom(z) {
     set({ zoom: Math.max(0.1, Math.min(z, 4)) });
+  },
+
+  requestAutoFitZoom() {
+    set({ zoomIsManual: false });
   },
 
   selectElements(ids) {

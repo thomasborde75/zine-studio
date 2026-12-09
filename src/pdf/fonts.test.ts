@@ -36,6 +36,60 @@ describe('resolveFont', () => {
     }
   });
 
+  it('embeds the real font for single-static-weight families even when requested at an unsupported default weight', async () => {
+    // Regression test: UnifrakturCook only ships a 700 (bold) static
+    // weight. Requesting it at the default 400 makes Google's CSS2 API
+    // respond with an HTTP error for that specific weight (and, since
+    // CORS headers are only sent on successful responses, the browser
+    // reports it to fetch() as an opaque network failure) — resolveFont
+    // must retry with the family's known-good default axis (wght@700,
+    // matching index.html's own <link> tag) instead of silently falling
+    // back to the generic Times-Bold standard font.
+    resetFontCache();
+    const realFetch = global.fetch;
+    const fakeFontBytes = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0]).buffer; // valid TTF magic
+    const calledUrls: string[] = [];
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/fonts/')) {
+        return new Response('', { status: 404 });
+      }
+      if (url.includes('css2') && url.includes('wght@400')) {
+        // Simulate Google's real behaviour: the specific (wrong) weight
+        // isn't available, surfaced to fetch() as a thrown network error
+        // because the error response lacks CORS headers.
+        throw new TypeError('Failed to fetch');
+      }
+      if (url.includes('css2') && url.includes('wght@700')) {
+        // The family's known-good default axis succeeds.
+        return new Response(
+          "/* latin */\n@font-face {\n  font-family: 'UnifrakturCook';\n  src: url(https://fonts.gstatic.com/s/unifrakturcook/fake.ttf) format('truetype');\n}",
+          { status: 200, headers: { 'content-type': 'text/css' } },
+        );
+      }
+      if (url.startsWith('https://fonts.gstatic.com/')) {
+        return new Response(fakeFontBytes, { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const pdfDoc = await PDFDocument.create();
+      const embedSpy = vi.spyOn(pdfDoc, 'embedFont');
+      await resolveFont(pdfDoc, 'UnifrakturCook', 400, false);
+
+      // The known-good fallback axis must have been attempted...
+      expect(calledUrls.some((u) => u.includes('css2') && u.includes('wght@700'))).toBe(true);
+      // ...and the actual (fake) font bytes must have been embedded, not
+      // a StandardFonts fallback (which is embedded by name, not bytes).
+      expect(embedSpy).toHaveBeenCalledWith(expect.anything(), { subset: false });
+    } finally {
+      global.fetch = realFetch;
+      resetFontCache();
+    }
+  });
+
   describe('SPA fallback resilience', () => {
     const realFetch = global.fetch;
 
