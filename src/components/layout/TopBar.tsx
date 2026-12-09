@@ -15,13 +15,17 @@ import type { ImageElement } from '../../models/types';
  * this, a single stalled `fetch()` with no response could hang the
  * export promise forever, permanently disabling *both* export buttons
  * since the `finally` block that resets `exporting` never gets a chance
- * to run. Set generously (well beyond what even a large, many-photo
- * project legitimately needs) so it only ever fires on a genuine stall,
- * not on normal — if slow — work; per-request font fetches already have
- * their own much shorter 6s timeout (see fonts.ts), so a flaky network
- * can't silently eat this whole budget on its own.
+ * to run. Set very generously — a full, many-photo booklet (dozens of
+ * pages, several full-resolution photos each) can legitimately take a
+ * couple of minutes to rasterize/encode even with the JPEG + downscale
+ * optimizations in renderPageContent.ts, and a 23MB+ print PDF is a
+ * normal, expected size for that kind of project, not a sign something
+ * is wrong — so this should only ever fire on a genuine stall. Per-
+ * request font fetches (6s, fonts.ts) and per-photo loads (20s, below)
+ * already have their own much shorter timeouts, so a flaky network or a
+ * single bad file can't silently eat this whole budget on its own.
  */
-const EXPORT_TIMEOUT_MS = 180000;
+const EXPORT_TIMEOUT_MS = 360000;
 
 function withExportTimeout<T>(promise: Promise<T>): Promise<T> {
   return Promise.race([
@@ -123,7 +127,9 @@ export default function TopBar() {
     } catch (err) {
       console.error('Reading PDF export failed', err);
       window.alert(
-        `Export failed: ${err instanceof Error ? err.message : String(err)}\n\nPlease try again — the export button is unlocked.`,
+        `Export failed: ${err instanceof Error ? err.message : String(err)}\n\n` +
+          'The export button is unlocked — you can try again. Note: if this was a timeout (not a ' +
+          "real error), the work wasn't cancelled and may still finish and download a moment later.",
       );
     } finally {
       setExporting(null);
@@ -146,7 +152,9 @@ export default function TopBar() {
     } catch (err) {
       console.error('Print PDF export failed', err);
       window.alert(
-        `Export failed: ${err instanceof Error ? err.message : String(err)}\n\nPlease try again — the export button is unlocked.`,
+        `Export failed: ${err instanceof Error ? err.message : String(err)}\n\n` +
+          'The export button is unlocked — you can try again. Note: if this was a timeout (not a ' +
+          "real error), the work wasn't cancelled and may still finish and download a moment later.",
       );
     } finally {
       setExporting(null);
