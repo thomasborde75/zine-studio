@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Layer, Rect, Stage, Transformer } from 'react-konva';
 import Konva from 'konva';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { A5_HEIGHT_MM, A5_WIDTH_MM, type ZineElement } from '../../models/types';
 import { mmToPx } from '../../utils/units';
+import { createGrainTileImage } from '../../utils/grainTexture';
 import ImageElementView from './elements/ImageElementView';
 import TextElementView from './elements/TextElementView';
 import ShapeElementView from './elements/ShapeElementView';
@@ -28,7 +29,19 @@ export default function PageCanvas() {
   }, [images]);
 
   const transformerRef = useRef<Konva.Transformer>(null);
+  const layerRef = useRef<Konva.Layer>(null);
   const nodeRefs = useRef<Map<string, Konva.Node>>(new Map());
+  const [grainTileImage, setGrainTileImage] = useState<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void createGrainTileImage().then((img) => {
+      if (!cancelled) setGrainTileImage(img);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const pagesToShow = useMemo(() => {
     if (!project) return [];
@@ -47,6 +60,18 @@ export default function PageCanvas() {
     tr.nodes(nodes);
     tr.getLayer()?.batchDraw();
   }, [selectedElementIds, pagesToShow]);
+
+  // The browser's default canvas downscale filter is low quality, which
+  // makes high-resolution source photos look soft/aliased whenever an
+  // image element is smaller than the full page (grids, collages, etc).
+  // Request the browser's best downsampling algorithm instead.
+  useEffect(() => {
+    const ctx = layerRef.current?.getContext()?._context;
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    layerRef.current?.batchDraw();
+  });
 
   if (!project || pagesToShow.length === 0) return null;
 
@@ -124,7 +149,7 @@ export default function PageCanvas() {
         }}
         className="shadow-[0_30px_60px_rgba(0,0,0,0.6)]"
       >
-        <Layer>
+        <Layer ref={layerRef}>
           {pagesToShow.map((page, pIdx) => (
             <Rect
               key={page.id}
@@ -145,6 +170,23 @@ export default function PageCanvas() {
                   {renderElement(page.id, el)}
                 </GroupOffset>
               )),
+          )}
+          {pagesToShow.map(
+            (page, pIdx) =>
+              page.background.grain &&
+              grainTileImage && (
+                <Rect
+                  key={`grain-${page.id}`}
+                  x={pIdx * (pageWidthPx + PAGE_GAP_PX)}
+                  y={0}
+                  width={pageWidthPx}
+                  height={pageHeightPx}
+                  fillPatternImage={grainTileImage}
+                  fillPatternRepeat="repeat"
+                  opacity={page.background.grainIntensity / 100}
+                  listening={false}
+                />
+              ),
           )}
           <Transformer
             ref={transformerRef}

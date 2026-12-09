@@ -28,6 +28,8 @@ export function renderEffectedImage(
   canvas.height = Math.max(1, Math.round(outHeightPx));
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   const sx = crop.cropX * source.naturalWidth;
   const sy = crop.cropY * source.naturalHeight;

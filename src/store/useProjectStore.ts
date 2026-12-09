@@ -10,7 +10,9 @@ import {
   MIN_PAGES,
   createEmptyPage,
   createEmptyProject,
+  normalizeProject,
   type Page,
+  type PageBackground,
   type ZineElement,
   type ZineProject,
 } from '../models/types';
@@ -58,6 +60,7 @@ interface ProjectState {
 
   applyPreset: (pageId: string, preset: LayoutPreset, assetIds: string[]) => void;
   setPageBackground: (pageId: string, color: string) => void;
+  setPageGrain: (pageId: string, patch: Partial<Pick<PageBackground, 'grain' | 'grainIntensity'>>) => void;
 
   undo: () => void;
   redo: () => void;
@@ -117,7 +120,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   loadProject(project: ZineProject) {
     set({
-      project: clone(project),
+      project: normalizeProject(clone(project)),
       currentPageIndex: 0,
       selectedElementIds: [],
       past: [],
@@ -277,6 +280,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     commit(set, get, (p) => {
       const page = p.pages.find((pg) => pg.id === pageId);
       if (page) page.background.color = color;
+      return p;
+    });
+  },
+
+  setPageGrain(pageId, patch) {
+    commit(set, get, (p) => {
+      const page = p.pages.find((pg) => pg.id === pageId);
+      if (page) Object.assign(page.background, patch);
       return p;
     });
   },

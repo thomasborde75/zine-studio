@@ -11,6 +11,7 @@ import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import * as db from '../db/database';
 import type { ImageAsset, ZineElement, ZineProject } from '../models/types';
+import { normalizeProject } from '../models/types';
 
 interface PackageManifest {
   project: ZineProject;
@@ -75,5 +76,5 @@ export async function importProjectFromZip(file: File | Blob): Promise<ZineProje
   }
 
   await db.saveProject(manifest.project);
-  return manifest.project;
+  return normalizeProject(manifest.project);
 }

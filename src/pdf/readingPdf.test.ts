@@ -67,4 +67,14 @@ describe('generateReadingPdf', () => {
     const pdf = await PDFDocument.load(bytes);
     expect(pdf.getPageCount()).toBe(8);
   });
+
+  it('exports successfully with the whole-page zine grain overlay enabled', async () => {
+    const project = createEmptyProject('Grain test', 8);
+    project.pages[0].background.grain = true;
+    project.pages[0].background.grainIntensity = 60;
+
+    const bytes = await generateReadingPdf(project, () => undefined);
+    const pdf = await PDFDocument.load(bytes);
+    expect(pdf.getPageCount()).toBe(8);
+  });
 });

@@ -9,6 +9,7 @@ import { A5_HEIGHT_MM, A5_WIDTH_MM } from '../models/types';
 import { mmToPt } from './geometry';
 import { resolveFont } from './fonts';
 import { renderEffectedImage } from './imageEffects';
+import { createGrainCanvas } from '../utils/grainTexture';
 
 export interface ImageSource {
   htmlImage: HTMLImageElement;
@@ -80,6 +81,44 @@ export async function drawZinePageIntoRegion(
     } else {
       drawShapeElement(pdfPage, el as ShapeElement, rect, effRotation);
     }
+  }
+
+  if (page.background.grain) {
+    await drawGrainOverlay(pdfDoc, pdfPage, bgRect, page.background.grainIntensity);
+  }
+}
+
+/**
+ * Overlays a baked photocopy/film-grain noise texture across the whole
+ * page region at a given opacity — the print/export equivalent of the
+ * on-screen "zine grain" effect in PageCanvas.
+ */
+async function drawGrainOverlay(
+  pdfDoc: PDFDocument,
+  pdfPage: PDFPage,
+  rect: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+  intensity: number,
+) {
+  try {
+    const dpi = 150;
+    const widthPx = Math.round((rect.widthPt / 72) * dpi);
+    const heightPx = Math.round((rect.heightPt / 72) * dpi);
+    const canvas = createGrainCanvas(widthPx, heightPx, 0.35);
+    const dataUrl = canvas.toDataURL('image/png');
+    if (!dataUrl || !dataUrl.startsWith('data:')) return; // no Canvas 2D backend available
+    const pngBytes = await fetch(dataUrl).then((r) => r.arrayBuffer());
+    const embedded = await pdfDoc.embedPng(pngBytes);
+    pdfPage.drawImage(embedded, {
+      x: rect.xPt,
+      y: rect.yPt,
+      width: rect.widthPt,
+      height: rect.heightPt,
+      opacity: Math.max(0, Math.min(1, intensity / 100)),
+    });
+  } catch {
+    // Canvas 2D rasterization isn't available in this environment (e.g. a
+    // headless test runner without a Canvas backend) — skip the grain
+    // overlay rather than failing the whole export.
   }
 }
 

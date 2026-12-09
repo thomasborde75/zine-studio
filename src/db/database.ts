@@ -10,6 +10,7 @@
  */
 import { openDB, type IDBPDatabase } from 'idb';
 import type { ImageAsset, ZineProject } from '../models/types';
+import { normalizeProject } from '../models/types';
 
 const DB_NAME = 'zine-studio-db';
 const DB_VERSION = 1;
@@ -44,12 +45,14 @@ export async function saveProject(project: ZineProject): Promise<void> {
 
 export async function loadProject(id: string): Promise<ZineProject | undefined> {
   const db = await getDb();
-  return db.get('projects', id);
+  const project: ZineProject | undefined = await db.get('projects', id);
+  return project ? normalizeProject(project) : undefined;
 }
 
 export async function listProjects(): Promise<ZineProject[]> {
   const db = await getDb();
-  return db.getAll('projects');
+  const projects: ZineProject[] = await db.getAll('projects');
+  return projects.map(normalizeProject);
 }
 
 export async function deleteProject(id: string): Promise<void> {

@@ -28,6 +28,7 @@ export default function PropertiesPanel() {
   const duplicateElements = useProjectStore((s) => s.duplicateElements);
   const reorderElementZ = useProjectStore((s) => s.reorderElementZ);
   const setPageBackground = useProjectStore((s) => s.setPageBackground);
+  const setPageGrain = useProjectStore((s) => s.setPageGrain);
 
   const page = project?.pages[currentPageIndex];
   const selected: ZineElement[] = page
@@ -67,6 +68,34 @@ export default function PropertiesPanel() {
               className="w-full h-8 bg-ink border border-panel-border"
             />
           </Field>
+
+          <div className="border-t border-panel-border pt-3 mt-1">
+            <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">
+              Zine grain
+            </p>
+            <label className="flex items-center gap-1.5 text-[10px] font-mono-plex uppercase mb-2">
+              <input
+                type="checkbox"
+                checked={page.background.grain}
+                onChange={(e) => setPageGrain(page.id, { grain: e.target.checked })}
+              />
+              Gritty photocopy grain overlay
+            </label>
+            {page.background.grain && (
+              <Field label={`Intensity (${page.background.grainIntensity})`}>
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={page.background.grainIntensity}
+                  onChange={(e) =>
+                    setPageGrain(page.id, { grainIntensity: Number(e.target.value) })
+                  }
+                  className="w-full"
+                />
+              </Field>
+            )}
+          </div>
         </div>
       )}
 

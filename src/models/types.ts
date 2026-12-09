@@ -88,6 +88,11 @@ export type ZineElement = ImageElement | TextElement | ShapeElement;
 export interface PageBackground {
   color: string;
   paperTexture: boolean;
+  /** Whole-page "zine" grain overlay — gritty photocopy/film-grain look
+   * applied across the entire spread (background, photos and text alike),
+   * independent of the per-image grain effect in EffectSettings. */
+  grain: boolean;
+  grainIntensity: number; // 0..100
 }
 
 export interface Page {
@@ -146,7 +151,7 @@ export function createEmptyPage(): Page {
   return {
     id: crypto.randomUUID(),
     elements: [],
-    background: { color: '#f2f0e9', paperTexture: false },
+    background: { color: '#f2f0e9', paperTexture: false, grain: false, grainIntensity: 40 },
   };
 }
 
@@ -160,5 +165,29 @@ export function createEmptyProject(name = 'Untitled Zine', pageCount = 8): ZineP
     updatedAt: now,
     pages,
     settings: { print: defaultPrintSettings() },
+  };
+}
+
+/**
+ * Backfills fields added to the data model after a project may already
+ * have been saved (e.g. the whole-page "zine grain" effect), so older
+ * projects loaded from IndexedDB or an imported `.zinezip` never end up
+ * with `undefined` values feeding into rendering/export math.
+ */
+export function normalizeProject(project: ZineProject): ZineProject {
+  return {
+    ...project,
+    pages: project.pages.map((page) => ({
+      ...page,
+      background: {
+        color: page.background?.color ?? '#f2f0e9',
+        paperTexture: page.background?.paperTexture ?? false,
+        grain: page.background?.grain ?? false,
+        grainIntensity: page.background?.grainIntensity ?? 40,
+      },
+    })),
+    settings: {
+      print: { ...defaultPrintSettings(), ...project.settings?.print },
+    },
   };
 }

@@ -30,22 +30,31 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
   documentary, experimental (overlapping/rotated), typography-led. Presets
   simply pre-populate elements — everything stays fully editable afterwards.
 - **Editorial effects** (non-destructive, computed at render/export time
-  from the original asset): black & white, contrast, grain, photocopy and
-  halftone approximations, borders.
+  from the original asset): black & white, contrast, per-image grain,
+  photocopy and halftone approximations, borders, plus a whole-page
+  **"Zine grain"** overlay (gritty photocopy/film-grain texture across the
+  entire spread — background, photos and text alike, with an intensity
+  slider) rendered consistently on-screen and in both PDF exports.
+- High-resolution source photos (e.g. 24MP+ camera JPEGs) are rendered with
+  high-quality canvas downsampling and a boosted Konva pixel ratio, so they
+  stay sharp even when placed smaller than full-page in grids/collages
+  rather than only looking crisp full-bleed.
 - **Page management**: add/duplicate/delete/reorder (drag and drop),
   automatic numbering, single-page and spread views. Deletion is blocked
   below the 8-page minimum; the page count is always kept a multiple of 4.
 - **Project storage**: automatic debounced autosave + a periodic safety-net
   save to IndexedDB, project list/duplicate/delete, and a portable
   `.zinezip` package (project JSON + every referenced image) for
-  export/import between machines.
+  export/import between machines. Projects saved before a data-model change
+  (e.g. before the zine grain effect existed) are transparently migrated on
+  load via `normalizeProject`.
 - **Two separate PDF export engines**:
   - **Reading PDF** — true A5 pages in normal reading order.
   - **Print PDF** — A4 (or A3) landscape sheets, automatically imposed for
     saddle-stitch printing via a dedicated, unit-tested imposition
     algorithm, with configurable margins, optional crop marks, a duplex
     setting (short-edge/long-edge), and an auto-generated instructions page.
-- **59 automated tests** (Vitest) covering page dimensions, element
+- **63 automated tests** (Vitest) covering page dimensions, element
   positioning, undo/redo, project/image persistence (IndexedDB), reading
   PDF export, the imposition algorithm (8/12/16/24/48-page booklets,
   structural invariants, duplex modes), and font resolution.
