@@ -9,6 +9,25 @@ import { loadImageCached } from '../../utils/imageCache';
 import { saveAs } from 'file-saver';
 import type { ImageElement } from '../../models/types';
 
+/**
+ * Safety net around the whole export pipeline (most notably font
+ * embedding, which fetches from Google Fonts over the network): without
+ * this, a single stalled `fetch()` with no response could hang the
+ * export promise forever, permanently disabling *both* export buttons
+ * since the `finally` block that resets `exporting` never gets a chance
+ * to run. Capped generously so normal exports are never affected.
+ */
+const EXPORT_TIMEOUT_MS = 45000;
+
+function withExportTimeout<T>(promise: Promise<T>): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error('Export timed out — check your network connection and try again.')), EXPORT_TIMEOUT_MS),
+    ),
+  ]);
+}
+
 export default function TopBar() {
   const project = useProjectStore((s) => s.project);
   const undo = useProjectStore((s) => s.undo);
@@ -62,8 +81,13 @@ export default function TopBar() {
     setExporting('reading');
     try {
       const provider = await buildSyncImageProvider();
-      const bytes = await generateReadingPdf(project!, provider);
+      const bytes = await withExportTimeout(generateReadingPdf(project!, provider));
       saveAs(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-reading.pdf`);
+    } catch (err) {
+      console.error('Reading PDF export failed', err);
+      window.alert(
+        'Export failed (possibly a network issue while embedding fonts). Please try again — the export button is unlocked.',
+      );
     } finally {
       setExporting(null);
     }
@@ -73,8 +97,13 @@ export default function TopBar() {
     setExporting('print');
     try {
       const provider = await buildSyncImageProvider();
-      const { pdfBytes } = await generatePrintPdf(project!, provider);
+      const { pdfBytes } = await withExportTimeout(generatePrintPdf(project!, provider));
       saveAs(new Blob([pdfBytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-print.pdf`);
+    } catch (err) {
+      console.error('Print PDF export failed', err);
+      window.alert(
+        'Export failed (possibly a network issue while embedding fonts). Please try again — the export button is unlocked.',
+      );
     } finally {
       setExporting(null);
     }

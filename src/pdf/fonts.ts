@@ -21,6 +21,28 @@
  */
 import { PDFDocument, PDFFont, StandardFonts } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import type { ZineProject } from '../models/types';
+
+/**
+ * Every network request in this module (local font probe, Google Fonts
+ * CSS, the actual font binary) is wrapped with this timeout so a slow or
+ * stalled connection can never hang the whole PDF export indefinitely —
+ * plain `fetch()` has no built-in timeout, and before this was added a
+ * stuck request would leave `resolveFont`'s promise unresolved forever,
+ * which in turn left the export button permanently disabled (its
+ * `finally` block never got a chance to run).
+ */
+const FETCH_TIMEOUT_MS = 6000;
+
+async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface FontSpec {
   family: string;
@@ -143,7 +165,7 @@ function looksLikeFontBinary(bytes: ArrayBuffer): boolean {
 
 async function tryFetchLocalFontBytes(slug: string): Promise<ArrayBuffer | undefined> {
   try {
-    const res = await fetch(`/fonts/${slug}.ttf`);
+    const res = await fetchWithTimeout(`/fonts/${slug}.ttf`);
     if (!res.ok) return undefined;
     const contentType = res.headers.get('content-type') ?? '';
     if (contentType.includes('text/html')) return undefined; // SPA fallback page, not a font
@@ -163,7 +185,7 @@ async function tryFetchLocalFontBytes(slug: string): Promise<ArrayBuffer | undef
  */
 async function fetchFontCss(url: string): Promise<string | undefined> {
   try {
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url);
     if (!res.ok) return undefined;
     return await res.text();
   } catch {
@@ -224,7 +246,7 @@ async function tryFetchGoogleFontBytes(
     }
     if (!fontUrl) return undefined;
 
-    const fontRes = await fetch(fontUrl);
+    const fontRes = await fetchWithTimeout(fontUrl);
     if (!fontRes.ok) return undefined;
     const bytes = await fontRes.arrayBuffer();
     if (!looksLikeFontBinary(bytes)) return undefined;
@@ -285,4 +307,35 @@ export async function resolveFont(
 
 export function resetFontCache(): void {
   embeddedCache.clear();
+}
+
+/**
+ * Resolves every distinct family/weight/italic combination used by a
+ * project's text elements *up front, in parallel*, instead of one at a
+ * time as each element is encountered while rendering pages sequentially.
+ * A zine with several differently-styled text elements previously paid
+ * for each font's network round-trip serially (noticeably "heavy"/slow to
+ * export); now they all resolve concurrently, so the total wait is close
+ * to the single slowest font instead of the sum of all of them. Safe to
+ * call even with zero text elements (no-op).
+ */
+export async function preloadFontsFor(pdfDoc: PDFDocument, specs: FontSpec[]): Promise<void> {
+  const unique = new Map<string, FontSpec>();
+  for (const spec of specs) {
+    unique.set(`${spec.family}__${spec.weight}__${spec.italic}`, spec);
+  }
+  await Promise.all([...unique.values()].map((spec) => resolveFont(pdfDoc, spec.family, spec.weight, spec.italic)));
+}
+
+/** Collects the distinct family/weight/italic combinations used by every text element across a project, for `preloadFontsFor`. */
+export function collectProjectFontSpecs(project: ZineProject): FontSpec[] {
+  const specs: FontSpec[] = [];
+  for (const page of project.pages) {
+    for (const el of page.elements) {
+      if (el.type === 'text') {
+        specs.push({ family: el.fontFamily, weight: el.fontWeight, italic: el.italic });
+      }
+    }
+  }
+  return specs;
 }

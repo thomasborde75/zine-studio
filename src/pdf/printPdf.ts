@@ -16,6 +16,7 @@ import {
 import { mmToPt } from './geometry';
 import { computeImposition, validatePageCount } from './imposition';
 import { drawZinePageIntoRegion, type ImageProvider } from './renderPageContent';
+import { collectProjectFontSpecs, preloadFontsFor } from './fonts';
 
 const SHEET_SIZES_MM: Record<PrintSettings['paperSize'], { width: number; height: number }> = {
   // A4 landscape fits two A5 pages edge to edge with ~1mm to spare — no
@@ -87,6 +88,10 @@ export async function generatePrintPdf(
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(`${project.name} — Print imposition`);
   pdfDoc.setProducer('Zine Studio');
+
+  // Resolve every distinct font used across the whole project up front, in
+  // parallel (see readingPdf.ts for the same optimization/rationale).
+  await preloadFontsFor(pdfDoc, collectProjectFontSpecs(project));
 
   for (const sheet of sheets) {
     for (const side of [sheet.front, sheet.back] as const) {
