@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProjectStore } from '../../store/useProjectStore';
-import { defaultEffects } from '../../models/types';
+import { A5_HEIGHT_MM, A5_WIDTH_MM, defaultEffects } from '../../models/types';
 import { nanoid } from 'nanoid';
+
+const DEFAULT_PLACEMENT_MAX_MM = 100;
 
 export default function PhotoLibraryPanel() {
   const {
@@ -41,16 +43,39 @@ export default function PhotoLibraryPanel() {
     const page = project?.pages[currentPageIndex];
     if (!page) return;
     markUsed(assetId);
+
+    // Size the initial frame to match the photo's own aspect ratio (up to
+    // a sensible default max) rather than always dropping a fixed square —
+    // in FIT/contain mode (the default), a frame that already matches the
+    // photo shows it with zero letterboxing from the start.
+    const asset = images.find((i) => i.asset.id === assetId)?.asset;
+    let width = DEFAULT_PLACEMENT_MAX_MM;
+    let height = DEFAULT_PLACEMENT_MAX_MM;
+    if (asset && asset.width > 0 && asset.height > 0) {
+      const aspect = asset.width / asset.height;
+      if (aspect >= 1) {
+        width = DEFAULT_PLACEMENT_MAX_MM;
+        height = DEFAULT_PLACEMENT_MAX_MM / aspect;
+      } else {
+        height = DEFAULT_PLACEMENT_MAX_MM;
+        width = DEFAULT_PLACEMENT_MAX_MM * aspect;
+      }
+      // Clamp to the page so a very wide/tall photo doesn't overflow it.
+      width = Math.min(width, A5_WIDTH_MM - 10);
+      height = Math.min(height, A5_HEIGHT_MM - 10);
+    }
+
     addElement(page.id, {
       id: nanoid(),
       type: 'image',
       assetId,
       x: 20,
       y: 20,
-      width: 100,
-      height: 100,
+      width,
+      height,
       rotation: 0,
       zIndex: page.elements.length,
+      fitMode: 'contain',
       cropX: 0,
       cropY: 0,
       cropWidth: 1,

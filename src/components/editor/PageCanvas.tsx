@@ -73,6 +73,32 @@ export default function PageCanvas() {
     layerRef.current?.batchDraw();
   });
 
+  // Delete/Backspace removes the currently selected element(s) — e.g. a
+  // photo once it's been placed on the page — as long as focus isn't in a
+  // text input/textarea/contentEditable field (so typing a caption or
+  // adjusting a crop value in the properties panel never deletes anything).
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const active = document.activeElement;
+      const isEditingText =
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          (active as HTMLElement).isContentEditable);
+      if (isEditingText) return;
+
+      const state = useProjectStore.getState();
+      const currentPage = state.project?.pages[state.currentPageIndex];
+      if (!currentPage || state.selectedElementIds.length === 0) return;
+      e.preventDefault();
+      state.deleteElements(currentPage.id, state.selectedElementIds);
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   if (!project || pagesToShow.length === 0) return null;
 
   const pageWidthPx = mmToPx(A5_WIDTH_MM, zoom);

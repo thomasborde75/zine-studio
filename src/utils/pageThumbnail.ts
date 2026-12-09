@@ -6,6 +6,7 @@
  * it only needs to be legible at a few dozen pixels, not print-accurate.
  */
 import { A5_HEIGHT_MM, A5_WIDTH_MM, type Page } from '../models/types';
+import { computeImageFit } from './imageFit';
 
 export type ThumbnailImageProvider = (assetId: string) => HTMLImageElement | undefined;
 
@@ -41,13 +42,29 @@ export function renderPageThumbnailDataUrl(
     if (el.type === 'image') {
       const img = getImage(el.assetId);
       if (img && img.naturalWidth > 0) {
-        const sx = el.cropX * img.naturalWidth;
-        const sy = el.cropY * img.naturalHeight;
-        const sw = Math.max(1, el.cropWidth * img.naturalWidth);
-        const sh = Math.max(1, el.cropHeight * img.naturalHeight);
+        const fit = computeImageFit(el.width, el.height, img.naturalWidth, img.naturalHeight, el.fitMode, {
+          cropX: el.cropX,
+          cropY: el.cropY,
+          cropWidth: el.cropWidth,
+          cropHeight: el.cropHeight,
+        });
+        const sx = fit.srcX * img.naturalWidth;
+        const sy = fit.srcY * img.naturalHeight;
+        const sw = Math.max(1, fit.srcW * img.naturalWidth);
+        const sh = Math.max(1, fit.srcH * img.naturalHeight);
         if (el.effects.grayscale) ctx.filter = 'grayscale(1)';
         try {
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+          ctx.drawImage(
+            img,
+            sx,
+            sy,
+            sw,
+            sh,
+            fit.destX * scale,
+            fit.destY * scale,
+            Math.max(0.5, fit.destW * scale),
+            Math.max(0.5, fit.destH * scale),
+          );
         } catch {
           // Source not fully decoded yet — skip silently, a re-render will
           // pick it up once the shared image cache resolves.

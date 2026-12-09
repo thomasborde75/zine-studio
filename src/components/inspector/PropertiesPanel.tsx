@@ -1,5 +1,7 @@
 import { useProjectStore } from '../../store/useProjectStore';
+import { useLibraryStore } from '../../store/useLibraryStore';
 import { FONT_CATEGORIES } from '../../constants/fonts';
+import { computeImageFit } from '../../utils/imageFit';
 import type { ImageElement, ShapeElement, TextElement, ZineElement } from '../../models/types';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -308,58 +310,139 @@ function ImageControls({
   patch: (p: Partial<ImageElement>) => void;
 }) {
   const e = el.effects;
+  const asset = useLibraryStore((s) => s.images.find((i) => i.asset.id === el.assetId)?.asset);
   function patchEffects(p: Partial<ImageElement['effects']>) {
     patch({ effects: { ...e, ...p } });
   }
+
+  const isDefaultCrop = el.cropX === 0 && el.cropY === 0 && el.cropWidth === 1 && el.cropHeight === 1;
+  // While the stored crop is still the untouched default, show (and base
+  // edits on) the *effective* auto-fitted crop rather than the raw
+  // 0,0,1,1 sentinel — otherwise the first manual nudge would jump from a
+  // correctly-fitted crop straight to an undistorted-but-wrong one.
+  const displayCrop =
+    isDefaultCrop && asset && el.fitMode === 'cover'
+      ? computeImageFit(el.width, el.height, asset.width, asset.height, 'cover')
+      : null;
+  const cropX = displayCrop ? displayCrop.srcX : el.cropX;
+  const cropY = displayCrop ? displayCrop.srcY : el.cropY;
+  const cropWidth = displayCrop ? displayCrop.srcW : el.cropWidth;
+  const cropHeight = displayCrop ? displayCrop.srcH : el.cropHeight;
+
   return (
     <div className="border-t border-panel-border pt-3 mt-1">
-      <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">Crop</p>
-      <div className="grid grid-cols-2 gap-2 mb-3">
-        <Field label="Crop X">
-          <input
-            type="number"
-            step={0.01}
-            min={0}
-            max={1}
-            className={inputCls}
-            value={el.cropX}
-            onChange={(ev) => patch({ cropX: Number(ev.target.value) })}
-          />
-        </Field>
-        <Field label="Crop Y">
-          <input
-            type="number"
-            step={0.01}
-            min={0}
-            max={1}
-            className={inputCls}
-            value={el.cropY}
-            onChange={(ev) => patch({ cropY: Number(ev.target.value) })}
-          />
-        </Field>
-        <Field label="Crop width">
-          <input
-            type="number"
-            step={0.01}
-            min={0.05}
-            max={1}
-            className={inputCls}
-            value={el.cropWidth}
-            onChange={(ev) => patch({ cropWidth: Number(ev.target.value) })}
-          />
-        </Field>
-        <Field label="Crop height">
-          <input
-            type="number"
-            step={0.01}
-            min={0.05}
-            max={1}
-            className={inputCls}
-            value={el.cropHeight}
-            onChange={(ev) => patch({ cropHeight: Number(ev.target.value) })}
-          />
-        </Field>
+      <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">
+        Display mode
+      </p>
+      <div className="flex border border-panel-border mb-3">
+        <button
+          type="button"
+          onClick={() => patch({ fitMode: 'contain' })}
+          className={`flex-1 text-[10px] font-mono-plex uppercase py-1.5 ${
+            el.fitMode === 'contain' ? 'bg-paper text-ink' : 'text-paper hover:bg-ink'
+          }`}
+          title="Show the whole photo, original proportions, never cropped or stretched (default)"
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          onClick={() => patch({ fitMode: 'cover' })}
+          className={`flex-1 text-[10px] font-mono-plex uppercase py-1.5 border-l border-panel-border ${
+            el.fitMode === 'cover' ? 'bg-paper text-ink' : 'text-paper hover:bg-ink'
+          }`}
+          title="Fill the frame edge-to-edge, cropping instead of stretching — adjust pan/zoom below"
+        >
+          Fill
+        </button>
       </div>
+      <p className="text-[9px] font-mono-plex text-muted mb-3 leading-snug">
+        {el.fitMode === 'contain'
+          ? 'Whole photo shown at its original proportions — never cropped or distorted.'
+          : 'Frame filled edge-to-edge; the photo is cropped (not stretched) to fit.'}
+      </p>
+
+      {el.fitMode === 'cover' && (
+        <>
+          <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">
+            Zoom &amp; pan
+          </p>
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            <Field label="Crop X">
+              <input
+                type="number"
+                step={0.01}
+                min={0}
+                max={1}
+                className={inputCls}
+                value={Math.round(cropX * 1000) / 1000}
+                onChange={(ev) =>
+                  patch({
+                    cropX: Number(ev.target.value),
+                    cropY,
+                    cropWidth,
+                    cropHeight,
+                  })
+                }
+              />
+            </Field>
+            <Field label="Crop Y">
+              <input
+                type="number"
+                step={0.01}
+                min={0}
+                max={1}
+                className={inputCls}
+                value={Math.round(cropY * 1000) / 1000}
+                onChange={(ev) =>
+                  patch({
+                    cropX,
+                    cropY: Number(ev.target.value),
+                    cropWidth,
+                    cropHeight,
+                  })
+                }
+              />
+            </Field>
+            <Field label="Crop width">
+              <input
+                type="number"
+                step={0.01}
+                min={0.05}
+                max={1}
+                className={inputCls}
+                value={Math.round(cropWidth * 1000) / 1000}
+                onChange={(ev) =>
+                  patch({
+                    cropX,
+                    cropY,
+                    cropWidth: Number(ev.target.value),
+                    cropHeight,
+                  })
+                }
+              />
+            </Field>
+            <Field label="Crop height">
+              <input
+                type="number"
+                step={0.01}
+                min={0.05}
+                max={1}
+                className={inputCls}
+                value={Math.round(cropHeight * 1000) / 1000}
+                onChange={(ev) =>
+                  patch({
+                    cropX,
+                    cropY,
+                    cropWidth,
+                    cropHeight: Number(ev.target.value),
+                  })
+                }
+              />
+            </Field>
+          </div>
+        </>
+      )}
 
       <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">
         Editorial effects

@@ -31,6 +31,11 @@ function img(
     height,
     rotation: 0,
     zIndex: z,
+    // FIT (contain) by default everywhere, including presets — never
+    // stretch or auto-crop a photo without the user choosing to. Switch
+    // an individual image to 'cover' from the properties panel for a
+    // traditional full-bleed/cropped look.
+    fitMode: 'contain',
     cropX: 0,
     cropY: 0,
     cropWidth: 1,

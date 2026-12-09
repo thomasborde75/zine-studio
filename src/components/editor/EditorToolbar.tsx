@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { layoutPresets } from '../../presets/layoutPresets';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
-import { A5_HEIGHT_MM, A5_WIDTH_MM } from '../../models/types';
+import { A5_HEIGHT_MM, A5_WIDTH_MM, MIN_PAGES } from '../../models/types';
 import { nanoid } from 'nanoid';
 
 const TEXT_WIDTH_MM = 90;
@@ -15,10 +15,12 @@ export default function EditorToolbar() {
   const applyPreset = useProjectStore((s) => s.applyPreset);
   const addElement = useProjectStore((s) => s.addElement);
   const selectElements = useProjectStore((s) => s.selectElements);
+  const deletePage = useProjectStore((s) => s.deletePage);
   const images = useLibraryStore((s) => s.images);
   const [presetOpen, setPresetOpen] = useState(false);
 
   const page = project?.pages[currentPageIndex];
+  const canDeletePage = (project?.pages.length ?? 0) > MIN_PAGES;
 
   function handleApplyPreset(presetId: string) {
     const preset = layoutPresets.find((p) => p.id === presetId);
@@ -29,6 +31,12 @@ export default function EditorToolbar() {
       .map((i) => i.asset.id);
     applyPreset(page.id, preset, recent);
     setPresetOpen(false);
+  }
+
+  function handleDeleteCurrentPage() {
+    if (!page || !canDeletePage) return;
+    if (!confirm(`Delete page ${currentPageIndex + 1}? This cannot be undone with Redo once saved.`)) return;
+    deletePage(page.id);
   }
 
   function addText() {
@@ -133,6 +141,19 @@ export default function EditorToolbar() {
         className="border border-panel-border text-[10px] font-mono-plex uppercase px-3 py-1.5 hover:border-paper"
       >
         + Line
+      </button>
+
+      <button
+        onClick={handleDeleteCurrentPage}
+        disabled={!canDeletePage}
+        title={
+          canDeletePage
+            ? `Delete page ${currentPageIndex + 1}`
+            : `Can't delete — a zine needs at least ${MIN_PAGES} pages`
+        }
+        className="ml-auto border border-risograph-pink text-risograph-pink text-[10px] font-mono-plex uppercase px-3 py-1.5 hover:bg-risograph-pink hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-risograph-pink"
+      >
+        Delete this page
       </button>
     </div>
   );

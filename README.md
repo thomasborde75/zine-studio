@@ -24,7 +24,21 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
   thumbnail grid, search, recently-used shelf, stored as unmodified
   original blobs in IndexedDB (no recompression).
 - **Page editor**: free positioning, resizing, rotation, cropping,
-  layering (z-order), duplication, deletion, multi-select, undo/redo.
+  layering (z-order), duplication, deletion, multi-select, undo/redo,
+  direct click-to-select and drag-to-move on canvas for every element type
+  (with a grab/grabbing cursor affordance), and a Delete/Backspace keyboard
+  shortcut to remove the selected element(s) (safely ignored while typing
+  in a text field). A "Delete this page" button in the toolbar deletes the
+  current page without needing to hover its thumbnail.
+- **Photo placement respects real proportions**: every image defaults to a
+  **Fit (contain)** mode — the whole photo is always shown at its true
+  aspect ratio, never stretched or auto-cropped, letterboxed/pillarboxed
+  within its frame if needed. An explicit **Fill (cover)** mode is
+  available per-image for a traditional edge-to-edge crop, with manual
+  pan/zoom controls that start from a sensibly auto-centered crop rather
+  than an arbitrary default. See `src/utils/imageFit.ts` (11 unit tests)
+  for the shared placement logic used identically by the on-screen editor,
+  PDF export, and page thumbnails.
 - **9 editable layout presets**: full image, two images (horizontal /
   vertical), three-image collage, four-image grid, asymmetric editorial,
   documentary, experimental (overlapping/rotated), typography-led. Presets
@@ -60,12 +74,12 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
     saddle-stitch printing via a dedicated, unit-tested imposition
     algorithm, with configurable margins, optional crop marks, a duplex
     setting (short-edge/long-edge), and an auto-generated instructions page.
-- **80 automated tests** (Vitest) covering page dimensions, element
+- **91 automated tests** (Vitest) covering page dimensions, element
   positioning, undo/redo, project/image persistence (IndexedDB), reading
   PDF export, the imposition algorithm (8/12/16/24/48-page booklets,
   structural invariants, duplex modes), font resolution (including the SPA
   fallback bug below), the shared image cache, library/page thumbnail
-  rendering, and store structural sharing.
+  rendering, store structural sharing, and image fit/placement logic.
 
 ## Typography
 

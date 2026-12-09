@@ -29,7 +29,21 @@ export default function ShapeElementView({
     strokeWidth: isSelected ? Math.max(1.5, element.strokeWidth) : element.strokeWidth,
     onClick: onSelect,
     onTap: onSelect,
+    onMouseEnter: (e: Konva.KonvaEventObject<MouseEvent>) => {
+      const container = e.target.getStage()?.container();
+      if (container && !element.locked) container.style.cursor = 'grab';
+    },
+    onMouseLeave: (e: Konva.KonvaEventObject<MouseEvent>) => {
+      const container = e.target.getStage()?.container();
+      if (container) container.style.cursor = 'default';
+    },
+    onDragStart: (e: Konva.KonvaEventObject<DragEvent>) => {
+      const container = e.target.getStage()?.container();
+      if (container) container.style.cursor = 'grabbing';
+    },
     onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
+      const container = e.target.getStage()?.container();
+      if (container) container.style.cursor = 'grab';
       onChange({ x: e.target.x() / (4 * zoom), y: e.target.y() / (4 * zoom) });
     },
     onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {

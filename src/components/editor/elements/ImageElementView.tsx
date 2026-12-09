@@ -4,6 +4,7 @@ import Konva from 'konva';
 import type { ImageElement } from '../../../models/types';
 import { useHTMLImage } from '../../../utils/useHTMLImage';
 import { mmToPx } from '../../../utils/units';
+import { computeImageFit } from '../../../utils/imageFit';
 
 interface Props {
   element: ImageElement;
@@ -16,10 +17,11 @@ interface Props {
 }
 
 /**
- * Renders a single image element with normalized crop and non-destructive
- * editorial effects (grayscale, contrast, grain, photocopy/halftone
- * approximations) applied via Konva's canvas filter pipeline, leaving the
- * source asset untouched.
+ * Renders a single image element with "object-fit"-style placement
+ * (contain/cover — see computeImageFit), normalized crop and non-
+ * destructive editorial effects (grayscale, contrast, grain, photocopy/
+ * halftone approximations) applied via Konva's canvas filter pipeline,
+ * leaving the source asset untouched.
  */
 export default function ImageElementView({
   element,
@@ -50,14 +52,29 @@ export default function ImageElementView({
   if (effects.photocopy) filters.push(Konva.Filters.Threshold);
   if (effects.halftone) filters.push(Konva.Filters.Posterize);
 
-  const cropRect = htmlImage
-    ? {
-        x: element.cropX * htmlImage.naturalWidth,
-        y: element.cropY * htmlImage.naturalHeight,
-        width: element.cropWidth * htmlImage.naturalWidth,
-        height: element.cropHeight * htmlImage.naturalHeight,
-      }
+  // The Group below always represents the full element *frame* (what the
+  // user drags/resizes/rotates). The image itself is placed within that
+  // frame according to fitMode: in 'contain' it may be smaller than the
+  // frame (letterboxed, centered) — the canvas zoom level only scales
+  // pixels uniformly and never changes this fit math or the stored crop.
+  const fit = htmlImage
+    ? computeImageFit(element.width, element.height, htmlImage.naturalWidth, htmlImage.naturalHeight, element.fitMode, {
+        cropX: element.cropX,
+        cropY: element.cropY,
+        cropWidth: element.cropWidth,
+        cropHeight: element.cropHeight,
+      })
     : undefined;
+
+  const cropRect =
+    htmlImage && fit
+      ? {
+          x: fit.srcX * htmlImage.naturalWidth,
+          y: fit.srcY * htmlImage.naturalHeight,
+          width: fit.srcW * htmlImage.naturalWidth,
+          height: fit.srcH * htmlImage.naturalHeight,
+        }
+      : undefined;
 
   return (
     <Group
@@ -70,7 +87,21 @@ export default function ImageElementView({
       draggable={!element.locked}
       onClick={onSelect}
       onTap={onSelect}
+      onMouseEnter={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container && !element.locked) container.style.cursor = 'grab';
+      }}
+      onMouseLeave={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container) container.style.cursor = 'default';
+      }}
+      onDragStart={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container) container.style.cursor = 'grabbing';
+      }}
       onDragEnd={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container) container.style.cursor = 'grab';
         onChange({
           x: e.target.x() / (4 * zoom),
           y: e.target.y() / (4 * zoom),
@@ -91,13 +122,21 @@ export default function ImageElementView({
         });
       }}
     >
-      {htmlImage && (
+      {/* Invisible hit-area spanning the full frame (not just the visible
+          fitted image, which may be letterboxed/smaller in 'contain' mode)
+          — this is what actually makes the element clickable/selectable,
+          since the image and decoration rects below are listening={false}
+          to stay purely visual. */}
+      <Rect width={mmToPx(element.width, zoom)} height={mmToPx(element.height, zoom)} fill="transparent" />
+      {htmlImage && fit && (
         <KonvaImage
           ref={imageRef}
           image={htmlImage}
           crop={cropRect}
-          width={mmToPx(element.width, zoom)}
-          height={mmToPx(element.height, zoom)}
+          x={mmToPx(fit.destX, zoom)}
+          y={mmToPx(fit.destY, zoom)}
+          width={mmToPx(fit.destW, zoom)}
+          height={mmToPx(fit.destH, zoom)}
           filters={hasFilters ? filters : []}
           contrast={effects.contrast}
           noise={effects.grain / 100}

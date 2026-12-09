@@ -43,7 +43,21 @@ export default function TextElementView({
       strokeWidth={isSelected ? 0.6 : 0}
       onClick={onSelect}
       onTap={onSelect}
+      onMouseEnter={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container && !element.locked) container.style.cursor = 'grab';
+      }}
+      onMouseLeave={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container) container.style.cursor = 'default';
+      }}
+      onDragStart={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container) container.style.cursor = 'grabbing';
+      }}
       onDragEnd={(e) => {
+        const container = e.target.getStage()?.container();
+        if (container) container.style.cursor = 'grab';
         onChange({ x: e.target.x() / (4 * zoom), y: e.target.y() / (4 * zoom) });
       }}
       onTransformEnd={(e) => {

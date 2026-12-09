@@ -10,6 +10,7 @@ import { mmToPt } from './geometry';
 import { resolveFont } from './fonts';
 import { renderEffectedImage } from './imageEffects';
 import { createGrainCanvas } from '../utils/grainTexture';
+import { computeImageFit } from '../utils/imageFit';
 
 export interface ImageSource {
   htmlImage: HTMLImageElement;
@@ -72,13 +73,14 @@ export async function drawZinePageIntoRegion(
   const sorted = [...page.elements].sort((a, b) => a.zIndex - b.zIndex);
   for (const el of sorted) {
     const effRotation = (el.rotation + (rotation === 180 ? 180 : 0)) % 360;
-    const rect = toAbsoluteRect(el.x, el.y, el.width, el.height);
 
     if (el.type === 'image') {
-      await drawImageElement(pdfDoc, pdfPage, el, rect, effRotation, imageProvider);
+      await drawImageElement(pdfDoc, pdfPage, el, toAbsoluteRect, effRotation, imageProvider);
     } else if (el.type === 'text') {
+      const rect = toAbsoluteRect(el.x, el.y, el.width, el.height);
       await drawTextElement(pdfDoc, pdfPage, el, rect, effRotation);
     } else {
+      const rect = toAbsoluteRect(el.x, el.y, el.width, el.height);
       drawShapeElement(pdfPage, el as ShapeElement, rect, effRotation);
     }
   }
@@ -145,20 +147,41 @@ async function drawImageElement(
   pdfDoc: PDFDocument,
   pdfPage: PDFPage,
   el: ImageElement,
-  rect: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+  toAbsoluteRect: (
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ) => { xPt: number; yPt: number; widthPt: number; heightPt: number },
   rotationDeg: number,
   imageProvider: ImageProvider,
 ) {
   const source = imageProvider(el.assetId);
   if (!source) return;
 
+  // Object-fit-style placement (contain/cover) — see computeImageFit. This
+  // determines both the sub-rect of the frame the image actually occupies
+  // (contain may letterbox, leaving the frame smaller than el.width/height)
+  // and the source crop rect (cover auto-crops to the frame's aspect ratio
+  // unless the user picked a manual crop), matching the on-screen renderer
+  // exactly so PDF export never stretches or over-crops a photo.
+  const fit = computeImageFit(
+    el.width,
+    el.height,
+    source.htmlImage.naturalWidth,
+    source.htmlImage.naturalHeight,
+    el.fitMode,
+    { cropX: el.cropX, cropY: el.cropY, cropWidth: el.cropWidth, cropHeight: el.cropHeight },
+  );
+  const rect = toAbsoluteRect(el.x + fit.destX, el.y + fit.destY, fit.destW, fit.destH);
+
   // Rasterize at ~300dpi for crisp print output.
   const dpi = 300;
-  const outWidthPx = Math.round((el.width / 25.4) * dpi);
-  const outHeightPx = Math.round((el.height / 25.4) * dpi);
+  const outWidthPx = Math.round((fit.destW / 25.4) * dpi);
+  const outHeightPx = Math.round((fit.destH / 25.4) * dpi);
   const canvas = renderEffectedImage(
     source.htmlImage,
-    { cropX: el.cropX, cropY: el.cropY, cropWidth: el.cropWidth, cropHeight: el.cropHeight },
+    { cropX: fit.srcX, cropY: fit.srcY, cropWidth: fit.srcW, cropHeight: fit.srcH },
     el.effects,
     outWidthPx,
     outHeightPx,

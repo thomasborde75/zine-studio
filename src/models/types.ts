@@ -9,6 +9,9 @@
 
 export type ElementType = 'image' | 'text' | 'shape';
 
+/** Mirrors CSS object-fit: see src/utils/imageFit.ts for the placement logic. */
+export type ImageFitMode = 'contain' | 'cover';
+
 export interface EffectSettings {
   grayscale: boolean;
   contrast: number; // -100..100, 0 = none
@@ -49,7 +52,14 @@ export interface BaseElement {
 export interface ImageElement extends BaseElement {
   type: 'image';
   assetId: string;
-  cropX: number; // 0..1, normalized crop rect within the source image
+  /**
+   * How the photo fills its frame — mirrors CSS object-fit. 'contain'
+   * (the default) always shows the whole photo at its original aspect
+   * ratio, letterboxed if needed; 'cover' fills the frame edge-to-edge by
+   * cropping (never stretching). See src/utils/imageFit.ts.
+   */
+  fitMode: ImageFitMode;
+  cropX: number; // 0..1, normalized crop rect within the source image (used in 'cover' mode)
   cropY: number;
   cropWidth: number; // 0..1
   cropHeight: number; // 0..1
@@ -185,6 +195,9 @@ export function normalizeProject(project: ZineProject): ZineProject {
         grain: page.background?.grain ?? false,
         grainIntensity: page.background?.grainIntensity ?? 40,
       },
+      elements: page.elements.map((el) =>
+        el.type === 'image' ? { ...el, fitMode: el.fitMode ?? 'contain' } : el,
+      ),
     })),
     settings: {
       print: { ...defaultPrintSettings(), ...project.settings?.print },
