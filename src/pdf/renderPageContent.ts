@@ -1,0 +1,194 @@
+/**
+ * Shared renderer that draws a single zine Page's elements onto a region of
+ * a PDF page, used by both the reading and print export engines so visual
+ * output stays consistent between the two.
+ */
+import { PDFDocument, PDFPage, degrees, rgb } from 'pdf-lib';
+import type { ImageElement, Page, ShapeElement, TextElement, ZineElement } from '../models/types';
+import { A5_HEIGHT_MM, A5_WIDTH_MM } from '../models/types';
+import { mmToPt } from './geometry';
+import { resolveFont } from './fonts';
+import { renderEffectedImage } from './imageEffects';
+
+export interface ImageSource {
+  htmlImage: HTMLImageElement;
+}
+
+export type ImageProvider = (assetId: string) => ImageSource | undefined;
+
+function hexToRgb(hex: string) {
+  const clean = hex.replace('#', '');
+  const bigint = parseInt(
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean,
+    16,
+  );
+  return rgb(((bigint >> 16) & 255) / 255, ((bigint >> 8) & 255) / 255, (bigint & 255) / 255);
+}
+
+/**
+ * Draws `page` (an A5, 148x210mm, zine page) into a rectangular region of
+ * `pdfPage`. `regionTopLeftMm` is given in a top-left-origin coordinate
+ * space matching `sheetHeightMm`; `rotation` of 180 flips element placement
+ * within the A5 bounding box (used for print imposition), content remains
+ * true-size (no scaling) to preserve exact print dimensions.
+ */
+export async function drawZinePageIntoRegion(
+  pdfDoc: PDFDocument,
+  pdfPage: PDFPage,
+  page: Page,
+  sheetHeightMm: number,
+  regionTopLeftMm: { x: number; y: number },
+  rotation: 0 | 180,
+  imageProvider: ImageProvider,
+): Promise<void> {
+  const W = A5_WIDTH_MM;
+  const H = A5_HEIGHT_MM;
+
+  const toAbsoluteRect = (x: number, y: number, width: number, height: number) => {
+    const ex = rotation === 180 ? W - x - width : x;
+    const ey = rotation === 180 ? H - y - height : y;
+    const absXmm = regionTopLeftMm.x + ex;
+    const absYmmFromTop = regionTopLeftMm.y + ey;
+    const absYFromBottomPt = mmToPt(sheetHeightMm - absYmmFromTop - height);
+    return { xPt: mmToPt(absXmm), yPt: absYFromBottomPt, widthPt: mmToPt(width), heightPt: mmToPt(height) };
+  };
+
+  // Page background.
+  const bgRect = toAbsoluteRect(0, 0, W, H);
+  pdfPage.drawRectangle({
+    x: bgRect.xPt,
+    y: bgRect.yPt,
+    width: bgRect.widthPt,
+    height: bgRect.heightPt,
+    color: hexToRgb(page.background.color),
+  });
+
+  const sorted = [...page.elements].sort((a, b) => a.zIndex - b.zIndex);
+  for (const el of sorted) {
+    const effRotation = (el.rotation + (rotation === 180 ? 180 : 0)) % 360;
+    const rect = toAbsoluteRect(el.x, el.y, el.width, el.height);
+
+    if (el.type === 'image') {
+      await drawImageElement(pdfDoc, pdfPage, el, rect, effRotation, imageProvider);
+    } else if (el.type === 'text') {
+      await drawTextElement(pdfDoc, pdfPage, el, rect, effRotation);
+    } else {
+      drawShapeElement(pdfPage, el as ShapeElement, rect, effRotation);
+    }
+  }
+}
+
+async function drawImageElement(
+  pdfDoc: PDFDocument,
+  pdfPage: PDFPage,
+  el: ImageElement,
+  rect: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+  rotationDeg: number,
+  imageProvider: ImageProvider,
+) {
+  const source = imageProvider(el.assetId);
+  if (!source) return;
+
+  // Rasterize at ~300dpi for crisp print output.
+  const dpi = 300;
+  const outWidthPx = Math.round((el.width / 25.4) * dpi);
+  const outHeightPx = Math.round((el.height / 25.4) * dpi);
+  const canvas = renderEffectedImage(
+    source.htmlImage,
+    { cropX: el.cropX, cropY: el.cropY, cropWidth: el.cropWidth, cropHeight: el.cropHeight },
+    el.effects,
+    outWidthPx,
+    outHeightPx,
+  );
+  const dataUrl = canvas.toDataURL('image/png');
+  const pngBytes = await fetch(dataUrl).then((r) => r.arrayBuffer());
+  const embedded = await pdfDoc.embedPng(pngBytes);
+
+  pdfPage.drawImage(embedded, {
+    x: rect.xPt,
+    y: rect.yPt,
+    width: rect.widthPt,
+    height: rect.heightPt,
+    rotate: rotationDeg ? degrees(rotationDeg) : undefined,
+  });
+}
+
+async function drawTextElement(
+  pdfDoc: PDFDocument,
+  pdfPage: PDFPage,
+  el: TextElement,
+  rect: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+  rotationDeg: number,
+) {
+  const font = await resolveFont(pdfDoc, el.fontFamily);
+  const text = el.uppercase ? el.text.toUpperCase() : el.text;
+  const fontSizePt = el.fontSize * 1.333; // pt-ish sizing consistent with on-screen render
+  const lineHeightPt = fontSizePt * el.lineHeight;
+  const lines = text.split('\n');
+  const color = hexToRgb(el.color);
+
+  lines.forEach((line, i) => {
+    const lineWidth = font.widthOfTextAtSize(line, fontSizePt);
+    let xOffset = 0;
+    if (el.align === 'center') xOffset = (rect.widthPt - lineWidth) / 2;
+    else if (el.align === 'right') xOffset = rect.widthPt - lineWidth;
+
+    pdfPage.drawText(line, {
+      x: rect.xPt + Math.max(0, xOffset),
+      y: rect.yPt + rect.heightPt - (i + 1) * lineHeightPt,
+      size: fontSizePt,
+      font,
+      color,
+      rotate: rotationDeg ? degrees(rotationDeg) : undefined,
+    });
+  });
+}
+
+function drawShapeElement(
+  pdfPage: PDFPage,
+  el: ShapeElement,
+  rect: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+  rotationDeg: number,
+) {
+  const rotate = rotationDeg ? degrees(rotationDeg) : undefined;
+  if (el.shapeKind === 'ellipse') {
+    pdfPage.drawEllipse({
+      x: rect.xPt + rect.widthPt / 2,
+      y: rect.yPt + rect.heightPt / 2,
+      xScale: rect.widthPt / 2,
+      yScale: rect.heightPt / 2,
+      color: el.fill !== 'transparent' ? hexToRgb(el.fill) : undefined,
+      borderColor: el.stroke !== 'transparent' ? hexToRgb(el.stroke) : undefined,
+      borderWidth: el.strokeWidth,
+    });
+  } else if (el.shapeKind === 'line') {
+    pdfPage.drawLine({
+      start: { x: rect.xPt, y: rect.yPt },
+      end: { x: rect.xPt + rect.widthPt, y: rect.yPt },
+      thickness: Math.max(0.5, el.strokeWidth),
+      color: hexToRgb(el.stroke !== 'transparent' ? el.stroke : el.fill),
+    });
+  } else {
+    pdfPage.drawRectangle({
+      x: rect.xPt,
+      y: rect.yPt,
+      width: rect.widthPt,
+      height: rect.heightPt,
+      color: el.fill !== 'transparent' ? hexToRgb(el.fill) : undefined,
+      borderColor: el.stroke !== 'transparent' ? hexToRgb(el.stroke) : undefined,
+      borderWidth: el.strokeWidth,
+      rotate,
+    });
+  }
+}
+
+export function getPageByReadingNumber(pages: Page[], pageNumber: number): Page | undefined {
+  return pages[pageNumber - 1];
+}
+
+export type { ZineElement };

@@ -1,0 +1,181 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useProjectStore } from '../../store/useProjectStore';
+import { useLibraryStore } from '../../store/useLibraryStore';
+import { generateReadingPdf } from '../../pdf/readingPdf';
+import { generatePrintPdf } from '../../pdf/printPdf';
+import { exportProjectToZip } from '../../utils/projectPackage';
+import { saveAs } from 'file-saver';
+import type { ImageElement } from '../../models/types';
+
+export default function TopBar() {
+  const project = useProjectStore((s) => s.project);
+  const undo = useProjectStore((s) => s.undo);
+  const redo = useProjectStore((s) => s.redo);
+  const canUndo = useProjectStore((s) => s.canUndo());
+  const canRedo = useProjectStore((s) => s.canRedo());
+  const viewMode = useProjectStore((s) => s.viewMode);
+  const setViewMode = useProjectStore((s) => s.setViewMode);
+  const zoom = useProjectStore((s) => s.zoom);
+  const setZoom = useProjectStore((s) => s.setZoom);
+  const isDirty = useProjectStore((s) => s.isDirty);
+  const saveNow = useProjectStore((s) => s.saveNow);
+  const images = useLibraryStore((s) => s.images);
+  const [exporting, setExporting] = useState<'reading' | 'print' | null>(null);
+
+  if (!project) return null;
+
+  async function buildSyncImageProvider() {
+    // Pre-load every referenced image synchronously so canvas drawing has
+    // pixel data ready before PDF generation reads it.
+    const assetIds = new Set<string>();
+    for (const page of project!.pages) {
+      for (const el of page.elements) {
+        if (el.type === 'image' && (el as ImageElement).assetId) {
+          assetIds.add((el as ImageElement).assetId);
+        }
+      }
+    }
+    const loaded = new Map<string, HTMLImageElement>();
+    await Promise.all(
+      [...assetIds].map(
+        (id) =>
+          new Promise<void>((resolve) => {
+            const found = images.find((i) => i.asset.id === id);
+            if (!found) return resolve();
+            const img = new Image();
+            img.onload = () => {
+              loaded.set(id, img);
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = found.objectUrl;
+          }),
+      ),
+    );
+    return (assetId: string) => {
+      const htmlImage = loaded.get(assetId);
+      return htmlImage ? { htmlImage } : undefined;
+    };
+  }
+
+  async function exportReadingPdf() {
+    setExporting('reading');
+    try {
+      const provider = await buildSyncImageProvider();
+      const bytes = await generateReadingPdf(project!, provider);
+      saveAs(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-reading.pdf`);
+    } finally {
+      setExporting(null);
+    }
+  }
+
+  async function exportPrintPdf() {
+    setExporting('print');
+    try {
+      const provider = await buildSyncImageProvider();
+      const { pdfBytes } = await generatePrintPdf(project!, provider);
+      saveAs(new Blob([pdfBytes as BlobPart], { type: 'application/pdf' }), `${project!.name}-print.pdf`);
+    } finally {
+      setExporting(null);
+    }
+  }
+
+  return (
+    <div className="flex items-center justify-between px-4 h-12 bg-ink border-b border-panel-border shrink-0">
+      <div className="flex items-center gap-3">
+        <Link
+          to="/"
+          onClick={() => void saveNow()}
+          className="font-display-archivo text-xs uppercase tracking-widest text-risograph-pink"
+        >
+          ← Zine Studio
+        </Link>
+        <input
+          value={project.name}
+          onChange={(e) => {
+            useProjectStore.setState((s) =>
+              s.project ? { project: { ...s.project, name: e.target.value } } : s,
+            );
+          }}
+          onBlur={() => void saveNow()}
+          className="bg-transparent font-display-syne text-sm text-paper focus:outline-none border-b border-transparent focus:border-panel-border"
+        />
+        <span className="text-[9px] font-mono-plex text-muted uppercase">
+          {isDirty ? 'Unsaved…' : 'Saved'}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          disabled={!canUndo}
+          onClick={undo}
+          className="text-[10px] font-mono-plex uppercase px-2 py-1 border border-panel-border disabled:opacity-30 hover:border-paper"
+        >
+          Undo
+        </button>
+        <button
+          disabled={!canRedo}
+          onClick={redo}
+          className="text-[10px] font-mono-plex uppercase px-2 py-1 border border-panel-border disabled:opacity-30 hover:border-paper"
+        >
+          Redo
+        </button>
+
+        <div className="flex items-center border border-panel-border">
+          <button
+            onClick={() => setViewMode('single')}
+            className={`text-[10px] font-mono-plex uppercase px-2 py-1 ${viewMode === 'single' ? 'bg-paper text-ink' : ''}`}
+          >
+            Single
+          </button>
+          <button
+            onClick={() => setViewMode('spread')}
+            className={`text-[10px] font-mono-plex uppercase px-2 py-1 ${viewMode === 'spread' ? 'bg-paper text-ink' : ''}`}
+          >
+            Spread
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setZoom(zoom - 0.1)}
+            className="text-[10px] font-mono-plex px-2 py-1 border border-panel-border hover:border-paper"
+          >
+            −
+          </button>
+          <span className="text-[10px] font-mono-plex w-10 text-center">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            onClick={() => setZoom(zoom + 0.1)}
+            className="text-[10px] font-mono-plex px-2 py-1 border border-panel-border hover:border-paper"
+          >
+            +
+          </button>
+        </div>
+
+        <button
+          disabled={exporting !== null}
+          onClick={() => void exportReadingPdf()}
+          className="text-[10px] font-mono-plex uppercase px-3 py-1.5 border border-panel-border hover:border-paper disabled:opacity-40"
+        >
+          {exporting === 'reading' ? 'Exporting…' : 'Export reading PDF'}
+        </button>
+        <button
+          disabled={exporting !== null}
+          onClick={() => void exportPrintPdf()}
+          className="text-[10px] font-mono-plex uppercase px-3 py-1.5 bg-risograph-pink text-ink hover:brightness-110 disabled:opacity-40"
+        >
+          {exporting === 'print' ? 'Imposing…' : 'Export print PDF'}
+        </button>
+        <button
+          onClick={() => void exportProjectToZip(project)}
+          className="text-[10px] font-mono-plex uppercase px-3 py-1.5 border border-panel-border hover:border-paper"
+        >
+          .zinezip
+        </button>
+      </div>
+    </div>
+  );
+}

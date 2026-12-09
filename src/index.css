@@ -1,0 +1,92 @@
+@import 'tailwindcss';
+
+/* ---------------------------------------------------------------------- */
+/* Zine Studio — editorial / DIY / photocopy visual identity              */
+/* ---------------------------------------------------------------------- */
+
+@theme {
+  --color-paper: #f2f0e9;
+  --color-ink: #0c0c0c;
+  --color-ink-soft: #2a2a28;
+  --color-risograph-pink: #ff3366;
+  --color-risograph-blue: #1455ff;
+  --color-risograph-yellow: #ffe600;
+  --color-panel: #141414;
+  --color-panel-raised: #1c1c1c;
+  --color-panel-border: #333333;
+  --color-muted: #8a8a85;
+
+  --font-display-anton: 'Anton', sans-serif;
+  --font-display-archivo: 'Archivo Black', sans-serif;
+  --font-display-syne: 'Syne', sans-serif;
+  --font-display-bricolage: 'Bricolage Grotesque', sans-serif;
+  --font-display-unbounded: 'Unbounded', sans-serif;
+
+  --font-mono-plex: 'IBM Plex Mono', monospace;
+  --font-mono-space: 'Space Mono', monospace;
+  --font-mono-elite: 'Special Elite', monospace;
+
+  --font-editorial-instrument: 'Instrument Serif', serif;
+  --font-editorial-young: 'Young Serif', serif;
+  --font-editorial-fraunces: 'Fraunces', serif;
+  --font-editorial-inter: 'Inter', sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font-family: var(--font-mono-plex);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* subtle photocopy/noise texture used across panels */
+.texture-noise {
+  position: relative;
+}
+.texture-noise::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-panel-border) transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--color-panel-border);
+  border-radius: 3px;
+}
+
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
