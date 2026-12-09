@@ -12,12 +12,64 @@ export interface CropRectNormalized {
   cropHeight: number;
 }
 
+/** A drawable source plus its own pixel dimensions (works for both a plain `<img>` and a pre-resized `ImageBitmap`). */
+export interface EffectImageSource {
+  element: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/**
+ * Pre-downscales a source photo to roughly the size it'll actually be
+ * drawn at before the (potentially expensive) effects/filter pass, using
+ * the browser's native `createImageBitmap` resizer. A camera photo (e.g.
+ * 24-40MP from a Ricoh GR) placed small on the page previously still got
+ * downsampled from its full native resolution in a single
+ * `ctx.drawImage(..., { imageSmoothingQuality: 'high' })` call — which is
+ * synchronous, blocks the main thread, and scales badly with how large
+ * the source is. `createImageBitmap`'s resize is typically much faster
+ * (often GPU/thread-assisted) for large downsample ratios, which was the
+ * main reason exporting projects with many full-resolution photos felt
+ * heavy/slow. Falls back to the original image untouched if the source
+ * isn't meaningfully larger than needed, or if `createImageBitmap` isn't
+ * available/fails for any reason.
+ */
+export async function prepareEffectSource(
+  htmlImage: HTMLImageElement,
+  targetWidthPx: number,
+  targetHeightPx: number,
+): Promise<EffectImageSource> {
+  const nw = htmlImage.naturalWidth;
+  const nh = htmlImage.naturalHeight;
+  const fallback: EffectImageSource = { element: htmlImage, width: nw, height: nh };
+  if (nw <= 0 || nh <= 0 || typeof createImageBitmap !== 'function') return fallback;
+
+  const oversizeFactor = Math.max(nw / Math.max(1, targetWidthPx), nh / Math.max(1, targetHeightPx));
+  if (!Number.isFinite(oversizeFactor) || oversizeFactor <= 2) return fallback;
+
+  try {
+    // A little larger than the final target so the subsequent crop/effect
+    // pass still has enough detail to look sharp, without carrying the
+    // full original resolution through the rest of the pipeline.
+    const resizeWidth = Math.max(1, Math.round(targetWidthPx * 1.5));
+    const resizeHeight = Math.max(1, Math.round(targetHeightPx * 1.5));
+    const bitmap = await createImageBitmap(htmlImage, {
+      resizeWidth,
+      resizeHeight,
+      resizeQuality: 'medium',
+    });
+    return { element: bitmap, width: bitmap.width, height: bitmap.height };
+  } catch {
+    return fallback;
+  }
+}
+
 export function renderEffectedImage(
-  source: HTMLImageElement,
+  source: EffectImageSource,
   crop: CropRectNormalized,
   effects: EffectSettings,
   outWidthPx: number,
@@ -29,12 +81,15 @@ export function renderEffectedImage(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  // 'medium' instead of 'high': visually indistinguishable at normal print
+  // viewing distance but meaningfully faster, especially now that the
+  // source has usually already been pre-downscaled by prepareEffectSource.
+  ctx.imageSmoothingQuality = 'medium';
 
-  const sx = crop.cropX * source.naturalWidth;
-  const sy = crop.cropY * source.naturalHeight;
-  const sw = crop.cropWidth * source.naturalWidth;
-  const sh = crop.cropHeight * source.naturalHeight;
+  const sx = crop.cropX * source.width;
+  const sy = crop.cropY * source.height;
+  const sw = crop.cropWidth * source.width;
+  const sh = crop.cropHeight * source.height;
 
   // Base image + grayscale/contrast via the 2D context filter pipeline.
   const filters: string[] = [];
@@ -46,7 +101,7 @@ export function renderEffectedImage(
   if (effects.photocopy) filters.push('grayscale(1) contrast(260%) brightness(1.1)');
   if (effects.halftone) filters.push('grayscale(1) contrast(140%)');
   ctx.filter = filters.length ? filters.join(' ') : 'none';
-  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source.element, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   ctx.filter = 'none';
 
   if (effects.grain > 0) applyGrain(ctx, canvas.width, canvas.height, effects.grain);

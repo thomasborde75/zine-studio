@@ -43,6 +43,7 @@ export default function TopBar() {
   const saveNow = useProjectStore((s) => s.saveNow);
   const images = useLibraryStore((s) => s.images);
   const [exporting, setExporting] = useState<'reading' | 'print' | null>(null);
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
 
   if (!project) return null;
 
@@ -58,19 +59,33 @@ export default function TopBar() {
         }
       }
     }
+    const total = assetIds.size;
+    let loadedCount = 0;
     const loaded = new Map<string, HTMLImageElement>();
     await Promise.all(
       [...assetIds].map(async (id) => {
         const found = images.find((i) => i.asset.id === id);
-        if (!found) return;
+        if (!found) {
+          loadedCount += 1;
+          return;
+        }
         try {
           const img = await loadImageCached(id, found.objectUrl);
           loaded.set(id, img);
         } catch {
           // Skip images that fail to load; export continues without them.
+        } finally {
+          loadedCount += 1;
+          // First export of a session decodes every full-resolution photo
+          // from scratch (subsequent exports reuse the shared cache and
+          // are much faster) — for a project with dozens of large camera
+          // photos this step alone can take a while, so surface visible
+          // progress instead of letting the button look frozen.
+          if (total > 0) setExportProgress(`Loading photos… ${loadedCount}/${total}`);
         }
       }),
     );
+    setExportProgress(null);
     return (assetId: string) => {
       const htmlImage = loaded.get(assetId);
       return htmlImage ? { htmlImage } : undefined;
@@ -90,6 +105,7 @@ export default function TopBar() {
       );
     } finally {
       setExporting(null);
+      setExportProgress(null);
     }
   }
 
@@ -106,6 +122,7 @@ export default function TopBar() {
       );
     } finally {
       setExporting(null);
+      setExportProgress(null);
     }
   }
 
@@ -196,7 +213,7 @@ export default function TopBar() {
           title="A5 pages in normal reading order, for on-screen viewing — one page at a time"
           className="text-[10px] font-mono-plex uppercase px-3 py-1.5 border border-panel-border hover:border-paper disabled:opacity-40"
         >
-          {exporting === 'reading' ? 'Exporting…' : 'Export reading PDF (A5)'}
+          {exporting === 'reading' ? (exportProgress ?? 'Exporting…') : 'Export reading PDF (A5)'}
         </button>
         <button
           disabled={exporting !== null}
@@ -204,7 +221,7 @@ export default function TopBar() {
           title="A4 landscape sheets, automatically imposed — print double-sided, fold and staple down the middle for an A5 booklet"
           className="text-[10px] font-mono-plex uppercase px-3 py-1.5 bg-risograph-pink text-ink hover:brightness-110 disabled:opacity-40"
         >
-          {exporting === 'print' ? 'Imposing…' : 'Export print PDF (A4, fold to A5)'}
+          {exporting === 'print' ? (exportProgress ?? 'Imposing…') : 'Export print PDF (A4, fold to A5)'}
         </button>
         <button
           onClick={() => void exportProjectToZip(project)}

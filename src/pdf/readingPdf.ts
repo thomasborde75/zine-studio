@@ -34,6 +34,11 @@ export async function generateReadingPdf(
       { x: 0, y: 0 },
       0,
       imageProvider,
+      // The reading PDF is for on-screen viewing / casual home printing,
+      // not the saddle-stitch print workflow — 220dpi is still sharp at
+      // A5 size while meaningfully cutting pixel count (and therefore
+      // encode time + file size) versus full print-grade 300dpi.
+      { imageDpi: 220 },
     );
   }
 

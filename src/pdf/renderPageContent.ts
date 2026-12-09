@@ -8,7 +8,7 @@ import type { ImageElement, Page, ShapeElement, TextElement, ZineElement } from 
 import { A5_HEIGHT_MM, A5_WIDTH_MM } from '../models/types';
 import { mmToPt } from './geometry';
 import { resolveFont } from './fonts';
-import { renderEffectedImage } from './imageEffects';
+import { renderEffectedImage, prepareEffectSource } from './imageEffects';
 import { createGrainCanvas } from '../utils/grainTexture';
 import { computeImageFit } from '../utils/imageFit';
 
@@ -32,6 +32,16 @@ function hexToRgb(hex: string) {
   return rgb(((bigint >> 16) & 255) / 255, ((bigint >> 8) & 255) / 255, (bigint & 255) / 255);
 }
 
+export interface RenderQualityOptions {
+  /** Rasterization resolution for photos, in pixels per inch at their final printed size. */
+  imageDpi?: number;
+  /** JPEG quality (0-1) used when encoding rasterized photos. */
+  jpegQuality?: number;
+}
+
+const DEFAULT_IMAGE_DPI = 300;
+const DEFAULT_JPEG_QUALITY = 0.88;
+
 /**
  * Draws `page` (an A5, 148x210mm, zine page) into a rectangular region of
  * `pdfPage`. `regionTopLeftMm` is given in a top-left-origin coordinate
@@ -47,6 +57,7 @@ export async function drawZinePageIntoRegion(
   regionTopLeftMm: { x: number; y: number },
   rotation: 0 | 180,
   imageProvider: ImageProvider,
+  quality: RenderQualityOptions = {},
 ): Promise<void> {
   const W = A5_WIDTH_MM;
   const H = A5_HEIGHT_MM;
@@ -75,7 +86,7 @@ export async function drawZinePageIntoRegion(
     const effRotation = (el.rotation + (rotation === 180 ? 180 : 0)) % 360;
 
     if (el.type === 'image') {
-      await drawImageElement(pdfDoc, pdfPage, el, toAbsoluteRect, effRotation, imageProvider);
+      await drawImageElement(pdfDoc, pdfPage, el, toAbsoluteRect, effRotation, imageProvider, quality);
     } else if (el.type === 'text') {
       const rect = toAbsoluteRect(el.x, el.y, el.width, el.height);
       await drawTextElement(pdfDoc, pdfPage, el, rect, effRotation);
@@ -89,6 +100,7 @@ export async function drawZinePageIntoRegion(
     await drawGrainOverlay(pdfDoc, pdfPage, bgRect, page.background.grainIntensity);
   }
 }
+
 
 /** Converts a canvas to PNG bytes via the fast binary `toBlob` path, with a
  * `toDataURL`+`fetch` fallback for environments where `toBlob` isn't
@@ -106,6 +118,28 @@ async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<ArrayBuffer 
     if (blob) return blob.arrayBuffer();
   }
   const dataUrl = canvas.toDataURL('image/png');
+  if (!dataUrl || !dataUrl.startsWith('data:')) return undefined;
+  return fetch(dataUrl).then((r) => r.arrayBuffer());
+}
+
+/**
+ * Same as `canvasToPngBytes` but encodes as JPEG instead. Photos never need
+ * an alpha channel in this renderer (see renderEffectedImage — the canvas
+ * is always fully opaque), so using lossy JPEG instead of lossless PNG for
+ * rasterized photos cuts both encode time and final PDF file size by
+ * roughly an order of magnitude for photographic content — this matters a
+ * lot for projects with dozens of full-resolution photos, where PNG
+ * encoding every one of them was the main source of slow/heavy exports.
+ */
+async function canvasToJpegBytes(canvas: HTMLCanvasElement, quality: number): Promise<ArrayBuffer | undefined> {
+  if (typeof canvas.toBlob === 'function') {
+    const blob = await Promise.race([
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+    ]);
+    if (blob) return blob.arrayBuffer();
+  }
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
   if (!dataUrl || !dataUrl.startsWith('data:')) return undefined;
   return fetch(dataUrl).then((r) => r.arrayBuffer());
 }
@@ -155,6 +189,7 @@ async function drawImageElement(
   ) => { xPt: number; yPt: number; widthPt: number; heightPt: number },
   rotationDeg: number,
   imageProvider: ImageProvider,
+  quality: RenderQualityOptions = {},
 ) {
   const source = imageProvider(el.assetId);
   if (!source) return;
@@ -175,20 +210,33 @@ async function drawImageElement(
   );
   const rect = toAbsoluteRect(el.x + fit.destX, el.y + fit.destY, fit.destW, fit.destH);
 
-  // Rasterize at ~300dpi for crisp print output.
-  const dpi = 300;
+  // Rasterize at the frame's actual printed size and a resolution matched
+  // to its target DPI — never the source photo's full native resolution.
+  // A 24MP+ camera photo (e.g. a Ricoh GR) placed at a few centimeters on
+  // the page previously still got rasterized and PNG-encoded at its full
+  // native pixel count on every export, which is both unnecessary (prints
+  // indistinguishably past ~300dpi) and the main reason heavy projects
+  // with many photos were slow or memory-hungry to export.
+  const dpi = quality.imageDpi ?? DEFAULT_IMAGE_DPI;
   const outWidthPx = Math.round((fit.destW / 25.4) * dpi);
   const outHeightPx = Math.round((fit.destH / 25.4) * dpi);
+  // Source crop fractions are normalized (0-1 of the full image), so they
+  // apply identically whether measured against the original photo or a
+  // pre-downscaled bitmap of the same aspect ratio — see prepareEffectSource.
+  const effectSource = await prepareEffectSource(source.htmlImage, outWidthPx / fit.srcW, outHeightPx / fit.srcH);
   const canvas = renderEffectedImage(
-    source.htmlImage,
+    effectSource,
     { cropX: fit.srcX, cropY: fit.srcY, cropWidth: fit.srcW, cropHeight: fit.srcH },
     el.effects,
     outWidthPx,
     outHeightPx,
   );
-  const pngBytes = await canvasToPngBytes(canvas);
-  if (!pngBytes) return; // no usable Canvas 2D backend in this environment
-  const embedded = await pdfDoc.embedPng(pngBytes);
+  // Lossy JPEG instead of lossless PNG: the canvas is always fully opaque
+  // (see renderEffectedImage), and JPEG is typically 5-15x smaller for
+  // photographic content at a visually-lossless quality setting.
+  const jpegBytes = await canvasToJpegBytes(canvas, quality.jpegQuality ?? DEFAULT_JPEG_QUALITY);
+  if (!jpegBytes) return; // no usable Canvas 2D backend in this environment
+  const embedded = await pdfDoc.embedJpg(jpegBytes);
 
   pdfPage.drawImage(embedded, {
     x: rect.xPt,
@@ -198,6 +246,7 @@ async function drawImageElement(
     rotate: rotationDeg ? degrees(rotationDeg) : undefined,
   });
 }
+
 
 async function drawTextElement(
   pdfDoc: PDFDocument,
