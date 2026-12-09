@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -52,6 +52,23 @@ export default function TopBar() {
   const images = useLibraryStore((s) => s.images);
   const [exporting, setExporting] = useState<'reading' | 'print' | null>(null);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
+
+  // Last-resort safety net: a small number of fontkit font-encoding bugs
+  // are known to throw from an internal async task queue rather than
+  // rejecting the actual embedFont() promise, meaning they bypass every
+  // try/catch and Promise.race timeout above and only ever surface here,
+  // as a global 'unhandledrejection'. Treat that the same as any other
+  // export failure instead of leaving the button stuck disabled forever.
+  useEffect(() => {
+    function onUnhandledRejection(e: PromiseRejectionEvent) {
+      if (exporting === null) return;
+      console.error('Unhandled rejection during export', e.reason);
+      setExporting(null);
+      setExportProgress(null);
+    }
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => window.removeEventListener('unhandledrejection', onUnhandledRejection);
+  }, [exporting]);
 
   if (!project) return null;
 

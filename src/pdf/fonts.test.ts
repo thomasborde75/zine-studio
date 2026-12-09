@@ -17,7 +17,7 @@ describe('resolveFont', () => {
     for (const family of ALL_FONT_FAMILIES) {
       await expect(resolveFont(pdfDoc, family)).resolves.toBeDefined();
     }
-  });
+  }, 30000);
 
   it('resolves every underground/punk/experimental font added for the expanded library', async () => {
     const pdfDoc = await PDFDocument.create();
@@ -34,42 +34,41 @@ describe('resolveFont', () => {
       const font = await resolveFont(pdfDoc, family);
       expect(font.widthOfTextAtSize('ZINE', 12)).toBeGreaterThan(0);
     }
-  });
+  }, 30000);
 
-  it('embeds the real font for single-static-weight families even when requested at an unsupported default weight', async () => {
-    // Regression test: UnifrakturCook only ships a 700 (bold) static
-    // weight. Requesting it at the default 400 makes Google's CSS2 API
-    // respond with an HTTP error for that specific weight (and, since
-    // CORS headers are only sent on successful responses, the browser
-    // reports it to fetch() as an opaque network failure) — resolveFont
-    // must retry with the family's known-good default axis (wght@700,
-    // matching index.html's own <link> tag) instead of silently falling
-    // back to the generic Times-Bold standard font.
+  it('fetches the real TTF source file from GitHub, picking the best weight/style match, instead of embedding Google Fonts WOFF2 directly', async () => {
+    // Regression test for the "font doesn't actually render" bug: Google
+    // Fonts' own CDN only ever serves WOFF2 to modern browsers (there's
+    // no way to make fetch() request a raw TTF instead), and WOFF2 is a
+    // *compressed container*, not a raw font program — embedding those
+    // bytes directly (as this module used to do) produced a font program
+    // real PDF readers can't parse, so viewers silently substituted a
+    // generic font even though the export reported success. resolveFont
+    // now fetches the genuine, uncompressed TTF source file Google
+    // publishes for each font on GitHub instead, so no decompression step
+    // (and its own real bundling/runtime problems — a WASM-based WOFF2
+    // decoder was tried and rejected because it never resolved once
+    // bundled for a real browser) is needed at all.
     resetFontCache();
+    localStorage.clear();
     const realFetch = global.fetch;
-    const fakeFontBytes = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0]).buffer; // valid TTF magic
-    const calledUrls: string[] = [];
+    const fakeBoldTtf = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0]).buffer;
+    const requestedUrls: string[] = [];
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      calledUrls.push(url);
-      if (url.includes('/fonts/')) {
-        return new Response('', { status: 404 });
-      }
-      if (url.includes('css2') && url.includes('wght@400')) {
-        // Simulate Google's real behaviour: the specific (wrong) weight
-        // isn't available, surfaced to fetch() as a thrown network error
-        // because the error response lacks CORS headers.
-        throw new TypeError('Failed to fetch');
-      }
-      if (url.includes('css2') && url.includes('wght@700')) {
-        // The family's known-good default axis succeeds.
+      requestedUrls.push(url);
+      if (url.startsWith('/fonts/')) return new Response('', { status: 404 });
+      if (url.includes('api.github.com') && url.includes('/ofl/unifrakturcook')) {
         return new Response(
-          "/* latin */\n@font-face {\n  font-family: 'UnifrakturCook';\n  src: url(https://fonts.gstatic.com/s/unifrakturcook/fake.ttf) format('truetype');\n}",
-          { status: 200, headers: { 'content-type': 'text/css' } },
+          JSON.stringify([
+            { name: 'UnifrakturCook-Bold.ttf', type: 'file', download_url: 'https://raw.githubusercontent.com/google/fonts/main/ofl/unifrakturcook/UnifrakturCook-Bold.ttf' },
+            { name: 'OFL.txt', type: 'file', download_url: 'https://raw.githubusercontent.com/google/fonts/main/ofl/unifrakturcook/OFL.txt' },
+          ]),
+          { status: 200 },
         );
       }
-      if (url.startsWith('https://fonts.gstatic.com/')) {
-        return new Response(fakeFontBytes, { status: 200 });
+      if (url.endsWith('UnifrakturCook-Bold.ttf')) {
+        return new Response(fakeBoldTtf, { status: 200 });
       }
       return new Response('', { status: 404 });
     }) as unknown as typeof fetch;
@@ -77,16 +76,55 @@ describe('resolveFont', () => {
     try {
       const pdfDoc = await PDFDocument.create();
       const embedSpy = vi.spyOn(pdfDoc, 'embedFont');
+      // UnifrakturCook only ships a bold weight; requesting the default
+      // 400 must still resolve to the one real file the repo has, rather
+      // than giving up and falling back to a generic standard font.
       await resolveFont(pdfDoc, 'UnifrakturCook', 400, false);
 
-      // The known-good fallback axis must have been attempted...
-      expect(calledUrls.some((u) => u.includes('css2') && u.includes('wght@700'))).toBe(true);
-      // ...and the actual (fake) font bytes must have been embedded, not
-      // a StandardFonts fallback (which is embedded by name, not bytes).
-      expect(embedSpy).toHaveBeenCalledWith(expect.anything(), { subset: false });
+      expect(requestedUrls.some((u) => u.includes('api.github.com') && u.includes('ofl/unifrakturcook'))).toBe(true);
+      expect(embedSpy).toHaveBeenCalledWith(expect.anything(), { subset: true });
+      const embeddedBytes = embedSpy.mock.calls[0][0] as ArrayBuffer;
+      const view = new DataView(embeddedBytes);
+      expect(view.getUint32(0, false)).toBe(0x00010000); // real TTF magic, not WOFF2
     } finally {
       global.fetch = realFetch;
       resetFontCache();
+      localStorage.clear();
+    }
+  });
+
+  it('falls back to the next license directory (apache/ufl) when a family is not found under ofl', async () => {
+    resetFontCache();
+    localStorage.clear();
+    const realFetch = global.fetch;
+    const fakeTtf = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0, 0, 0, 0]).buffer;
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/fonts/')) return new Response('', { status: 404 });
+      if (url.includes('api.github.com/repos/google/fonts/contents/ofl/')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (url.includes('api.github.com/repos/google/fonts/contents/apache/')) {
+        return new Response(
+          JSON.stringify([
+            { name: 'Inter-Regular.ttf', type: 'file', download_url: 'https://raw.githubusercontent.com/google/fonts/main/apache/inter/Inter-Regular.ttf' },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('Inter-Regular.ttf')) return new Response(fakeTtf, { status: 200 });
+      return new Response('', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const pdfDoc = await PDFDocument.create();
+      const embedSpy = vi.spyOn(pdfDoc, 'embedFont');
+      await resolveFont(pdfDoc, 'Inter', 400, false);
+      expect(embedSpy).toHaveBeenCalledWith(expect.anything(), { subset: true });
+    } finally {
+      global.fetch = realFetch;
+      resetFontCache();
+      localStorage.clear();
     }
   });
 
