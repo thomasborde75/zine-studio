@@ -177,6 +177,18 @@ function writeListingCache(slug: string, entry: CachedListing): void {
   }
 }
 
+/**
+ * If GitHub's REST API returns 403 (rate limit exceeded — 60 req/hour
+ * per IP, shared across every tab using this app from the same network),
+ * every other license-directory attempt and every other font family
+ * would also get 403'd uselessly, just slower. Remember that for the
+ * rest of this page session (resets on reload) instead of re-probing a
+ * known-dead API on every single font resolution, so a rate-limited
+ * export still completes quickly (falling back to standard fonts)
+ * rather than spending several seconds retrying a lost cause.
+ */
+let githubRateLimited = false;
+
 async function tryFetchGithubFontBytes(
   family: string,
   weight: number,
@@ -202,9 +214,15 @@ async function tryFetchGithubFontBytes(
     }
   }
 
+  if (githubRateLimited) return undefined;
+
   for (const license of GITHUB_LICENSE_DIRS) {
     try {
       const listRes = await fetchWithTimeout(`${GITHUB_FONTS_API}/${license}/${slug}`);
+      if (listRes.status === 403) {
+        githubRateLimited = true;
+        return undefined;
+      }
       if (!listRes.ok) continue; // wrong license folder for this family, or family not found here
       const entries = (await listRes.json()) as GithubDirEntry[];
       const ttfFiles = entries.filter((e) => e.type === 'file' && /\.ttf$/i.test(e.name) && e.download_url);
@@ -360,14 +378,12 @@ export async function resolveFont(
 }
 
 /**
- * No longer needed for correctness (the embedded-font cache is now keyed
- * per-PDFDocument via a WeakMap, so a fresh `PDFDocument.create()` — as
- * every test and every real export already does — naturally starts with
- * an empty cache). Kept as a no-op so existing call sites don't need to
- * change.
+ * Resets the per-document font cache (a no-op in production — see below
+ * — but also clears the GitHub rate-limit flag, which *is* test-relevant
+ * since it's module-global by design).
  */
 export function resetFontCache(): void {
-  // Intentionally empty — see comment above.
+  githubRateLimited = false;
 }
 
 /**
