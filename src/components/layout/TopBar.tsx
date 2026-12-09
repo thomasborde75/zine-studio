@@ -86,7 +86,7 @@ export default function TopBar() {
     } catch (err) {
       console.error('Reading PDF export failed', err);
       window.alert(
-        'Export failed (possibly a network issue while embedding fonts). Please try again — the export button is unlocked.',
+        `Export failed: ${err instanceof Error ? err.message : String(err)}\n\nPlease try again — the export button is unlocked.`,
       );
     } finally {
       setExporting(null);
@@ -102,7 +102,7 @@ export default function TopBar() {
     } catch (err) {
       console.error('Print PDF export failed', err);
       window.alert(
-        'Export failed (possibly a network issue while embedding fonts). Please try again — the export button is unlocked.',
+        `Export failed: ${err instanceof Error ? err.message : String(err)}\n\nPlease try again — the export button is unlocked.`,
       );
     } finally {
       setExporting(null);
