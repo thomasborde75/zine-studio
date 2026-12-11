@@ -2,12 +2,21 @@ import { useState } from 'react';
 import { layoutPresets } from '../../presets/layoutPresets';
 import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
-import { A5_HEIGHT_MM, A5_WIDTH_MM, MIN_PAGES } from '../../models/types';
+import { A5_HEIGHT_MM, A5_WIDTH_MM, MIN_PAGES, type ShapeKind } from '../../models/types';
 import { nanoid } from 'nanoid';
 
 const TEXT_WIDTH_MM = 90;
 const TEXT_HEIGHT_MM = 30;
 const SHAPE_SIZE_MM = 60;
+
+const SHAPE_OPTIONS: { kind: ShapeKind; label: string }[] = [
+  { kind: 'rect', label: 'Rectangle' },
+  { kind: 'roundRect', label: 'Rounded rect' },
+  { kind: 'ellipse', label: 'Circle / ellipse' },
+  { kind: 'line', label: 'Line' },
+  { kind: 'arrow', label: 'Arrow' },
+  { kind: 'polygon', label: 'Polygon' },
+];
 
 export default function EditorToolbar() {
   const project = useProjectStore((s) => s.project);
@@ -16,11 +25,14 @@ export default function EditorToolbar() {
   const addElement = useProjectStore((s) => s.addElement);
   const selectElements = useProjectStore((s) => s.selectElements);
   const deletePage = useProjectStore((s) => s.deletePage);
+  const setAllowOverflow = useProjectStore((s) => s.setAllowOverflow);
   const images = useLibraryStore((s) => s.images);
   const [presetOpen, setPresetOpen] = useState(false);
+  const [shapesOpen, setShapesOpen] = useState(false);
 
   const page = project?.pages[currentPageIndex];
   const canDeletePage = (project?.pages.length ?? 0) > MIN_PAGES;
+  const allowOverflow = project?.settings.allowOverflow ?? false;
 
   function handleApplyPreset(presetId: string) {
     const preset = layoutPresets.find((p) => p.id === presetId);
@@ -56,6 +68,7 @@ export default function EditorToolbar() {
       rotation: 0,
       // Always on top of whatever else is on the page.
       zIndex: page.elements.length + 1,
+      opacity: 1,
       fontFamily: 'Archivo Black',
       fontWeight: 400,
       fontSize: 22,
@@ -65,6 +78,13 @@ export default function EditorToolbar() {
       italic: false,
       uppercase: false,
       color: '#0c0c0c',
+      backgroundColor: 'transparent',
+      outlineColor: '#0c0c0c',
+      outlineWidth: 0,
+      shadowColor: 'transparent',
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
     });
     // Immediately select the new textbox so the Transformer handles show
     // up around it and the properties panel switches to its controls —
@@ -72,7 +92,7 @@ export default function EditorToolbar() {
     selectElements([id]);
   }
 
-  function addShape(shapeKind: 'rect' | 'ellipse' | 'line') {
+  function addShape(shapeKind: ShapeKind) {
     if (!page) return;
     const id = nanoid();
     addElement(page.id, {
@@ -85,12 +105,16 @@ export default function EditorToolbar() {
       height: SHAPE_SIZE_MM,
       rotation: 0,
       zIndex: page.elements.length + 1,
+      opacity: 1,
       fill: '#ff3366',
       stroke: 'transparent',
       strokeWidth: 0,
-      points: shapeKind === 'line' ? [0, 0, SHAPE_SIZE_MM, 0] : undefined,
+      cornerRadius: shapeKind === 'roundRect' ? 6 : 0,
+      polygonSides: 5,
+      points: shapeKind === 'line' || shapeKind === 'arrow' ? [0, 0, SHAPE_SIZE_MM, 0] : undefined,
     });
     selectElements([id]);
+    setShapesOpen(false);
   }
 
   return (
@@ -124,23 +148,43 @@ export default function EditorToolbar() {
       >
         + Text
       </button>
+
+      <div className="relative">
+        <button
+          onClick={() => setShapesOpen((v) => !v)}
+          className="border border-panel-border text-[10px] font-mono-plex uppercase px-3 py-1.5 hover:border-paper"
+        >
+          + Shapes ▾
+        </button>
+        {shapesOpen && (
+          <div className="absolute top-full left-0 mt-1 w-48 bg-panel border border-panel-border z-20 shadow-xl">
+            {SHAPE_OPTIONS.map((opt) => (
+              <button
+                key={opt.kind}
+                onClick={() => addShape(opt.kind)}
+                className="block w-full text-left px-3 py-2 text-[11px] font-mono-plex uppercase tracking-wide text-paper hover:bg-ink border-b border-panel-border last:border-0"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       <button
-        onClick={() => addShape('rect')}
-        className="border border-panel-border text-[10px] font-mono-plex uppercase px-3 py-1.5 hover:border-paper"
+        onClick={() => setAllowOverflow(!allowOverflow)}
+        title={
+          allowOverflow
+            ? 'Elements can freely bleed past this page — click to confine them back to the page bounds'
+            : 'Elements are clipped and flagged in red if they cross the page edge — click to allow free overflow'
+        }
+        className={`border text-[10px] font-mono-plex uppercase px-3 py-1.5 ${
+          allowOverflow
+            ? 'border-risograph-pink text-risograph-pink'
+            : 'border-panel-border hover:border-paper'
+        }`}
       >
-        + Rect
-      </button>
-      <button
-        onClick={() => addShape('ellipse')}
-        className="border border-panel-border text-[10px] font-mono-plex uppercase px-3 py-1.5 hover:border-paper"
-      >
-        + Ellipse
-      </button>
-      <button
-        onClick={() => addShape('line')}
-        className="border border-panel-border text-[10px] font-mono-plex uppercase px-3 py-1.5 hover:border-paper"
-      >
-        + Line
+        {allowOverflow ? 'Overflow: free' : 'Overflow: confined'}
       </button>
 
       <button

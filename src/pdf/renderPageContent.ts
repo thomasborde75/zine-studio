@@ -244,6 +244,7 @@ async function drawImageElement(
     width: rect.widthPt,
     height: rect.heightPt,
     rotate: rotationDeg ? degrees(rotationDeg) : undefined,
+    opacity: el.opacity ?? 1,
   });
 }
 
@@ -261,22 +262,128 @@ async function drawTextElement(
   const lineHeightPt = fontSizePt * el.lineHeight;
   const lines = text.split('\n');
   const color = hexToRgb(el.color);
+  const opacity = el.opacity ?? 1;
+  const rotate = rotationDeg ? degrees(rotationDeg) : undefined;
+
+  if (el.backgroundColor && el.backgroundColor !== 'transparent') {
+    pdfPage.drawRectangle({
+      x: rect.xPt,
+      y: rect.yPt,
+      width: rect.widthPt,
+      height: rect.heightPt,
+      color: hexToRgb(el.backgroundColor),
+      opacity,
+      rotate,
+    });
+  }
+
+  const hasShadow = !!el.shadowColor && el.shadowColor !== 'transparent';
+  const hasOutline = (el.outlineWidth ?? 0) > 0;
+  const shadowColor = hasShadow ? hexToRgb(el.shadowColor!) : undefined;
+  const shadowOffsetXPt = mmToPt(el.shadowOffsetX ?? 0);
+  const shadowOffsetYPt = mmToPt(el.shadowOffsetY ?? 0);
+  const outlineColor = hasOutline ? hexToRgb(el.outlineColor ?? '#0c0c0c') : undefined;
+  const outlineOffsetPt = mmToPt(el.outlineWidth ?? 0);
 
   lines.forEach((line, i) => {
     const lineWidth = font.widthOfTextAtSize(line, fontSizePt);
     let xOffset = 0;
     if (el.align === 'center') xOffset = (rect.widthPt - lineWidth) / 2;
     else if (el.align === 'right') xOffset = rect.widthPt - lineWidth;
+    const x = rect.xPt + Math.max(0, xOffset);
+    const y = rect.yPt + rect.heightPt - (i + 1) * lineHeightPt;
+
+    // Drop shadow / overprint: a single offset duplicate behind the main
+    // glyphs (pdf-lib has no native text shadow/blur support, so this is
+    // a flat approximation rather than a soft blur).
+    if (hasShadow && shadowColor) {
+      pdfPage.drawText(line, {
+        x: x + shadowOffsetXPt,
+        // PDF y grows upward; a positive on-screen Y offset (down) means
+        // subtracting here to match the editor's downward-positive axis.
+        y: y - shadowOffsetYPt,
+        size: fontSizePt,
+        font,
+        color: shadowColor,
+        opacity,
+        rotate,
+      });
+    }
+
+    // Faux-stroke outline: pdf-lib's drawText has no native glyph stroke,
+    // so approximate one by stamping the outline color at several small
+    // offsets around each line before the real fill text on top — a
+    // standard trick for "stroked text" without true vector outlines.
+    if (hasOutline && outlineColor) {
+      const offsets = [
+        [outlineOffsetPt, 0],
+        [-outlineOffsetPt, 0],
+        [0, outlineOffsetPt],
+        [0, -outlineOffsetPt],
+        [outlineOffsetPt, outlineOffsetPt],
+        [-outlineOffsetPt, outlineOffsetPt],
+        [outlineOffsetPt, -outlineOffsetPt],
+        [-outlineOffsetPt, -outlineOffsetPt],
+      ];
+      for (const [dx, dy] of offsets) {
+        pdfPage.drawText(line, {
+          x: x + dx,
+          y: y + dy,
+          size: fontSizePt,
+          font,
+          color: outlineColor,
+          opacity,
+          rotate,
+        });
+      }
+    }
 
     pdfPage.drawText(line, {
-      x: rect.xPt + Math.max(0, xOffset),
-      y: rect.yPt + rect.heightPt - (i + 1) * lineHeightPt,
+      x,
+      y,
       size: fontSizePt,
       font,
       color,
-      rotate: rotationDeg ? degrees(rotationDeg) : undefined,
+      opacity,
+      rotate,
     });
   });
+}
+
+/** Builds an SVG rounded-rectangle path (top-down y, origin at top-left)
+ * sized widthPt x heightPt, for use with PDFPage.drawSvgPath. */
+function roundedRectSvgPath(widthPt: number, heightPt: number, radiusPt: number): string {
+  const r = Math.max(0, Math.min(radiusPt, widthPt / 2, heightPt / 2));
+  const w = widthPt;
+  const h = heightPt;
+  return [
+    `M ${r},0`,
+    `L ${w - r},0`,
+    `Q ${w},0 ${w},${r}`,
+    `L ${w},${h - r}`,
+    `Q ${w},${h} ${w - r},${h}`,
+    `L ${r},${h}`,
+    `Q 0,${h} 0,${h - r}`,
+    `L 0,${r}`,
+    `Q 0,0 ${r},0`,
+    'Z',
+  ].join(' ');
+}
+
+/** Builds an SVG regular-polygon path (top-down y, origin at top-left of
+ * its bounding box), matching the thumbnail renderer's vertex layout. */
+function regularPolygonSvgPath(widthPt: number, heightPt: number, sides: number): string {
+  const cx = widthPt / 2;
+  const cy = heightPt / 2;
+  const r = Math.min(widthPt, heightPt) / 2;
+  const points: string[] = [];
+  for (let i = 0; i < sides; i++) {
+    const angle = (i / sides) * Math.PI * 2 - Math.PI / 2;
+    const x = cx + r * Math.cos(angle);
+    const y = cy + r * Math.sin(angle);
+    points.push(`${i === 0 ? 'M' : 'L'} ${x},${y}`);
+  }
+  return `${points.join(' ')} Z`;
 }
 
 function drawShapeElement(
@@ -286,6 +393,7 @@ function drawShapeElement(
   rotationDeg: number,
 ) {
   const rotate = rotationDeg ? degrees(rotationDeg) : undefined;
+  const opacity = el.opacity ?? 1;
   if (el.shapeKind === 'ellipse') {
     pdfPage.drawEllipse({
       x: rect.xPt + rect.widthPt / 2,
@@ -295,6 +403,9 @@ function drawShapeElement(
       color: el.fill !== 'transparent' ? hexToRgb(el.fill) : undefined,
       borderColor: el.stroke !== 'transparent' ? hexToRgb(el.stroke) : undefined,
       borderWidth: el.strokeWidth,
+      opacity,
+      borderOpacity: opacity,
+      rotate,
     });
   } else if (el.shapeKind === 'line') {
     pdfPage.drawLine({
@@ -302,6 +413,47 @@ function drawShapeElement(
       end: { x: rect.xPt + rect.widthPt, y: rect.yPt },
       thickness: Math.max(0.5, el.strokeWidth),
       color: hexToRgb(el.stroke !== 'transparent' ? el.stroke : el.fill),
+      opacity,
+    });
+  } else if (el.shapeKind === 'arrow') {
+    const headSizePt = Math.max(mmToPt(4), rect.widthPt * 0.08);
+    const color = hexToRgb(el.stroke !== 'transparent' ? el.stroke : el.fill);
+    pdfPage.drawLine({
+      start: { x: rect.xPt, y: rect.yPt },
+      end: { x: rect.xPt + rect.widthPt - headSizePt, y: rect.yPt },
+      thickness: Math.max(0.5, el.strokeWidth),
+      color,
+      opacity,
+    });
+    // Arrowhead triangle via a small SVG path anchored at the shaft's end.
+    pdfPage.drawSvgPath(`M 0,0 L ${-headSizePt},${-headSizePt / 2} L ${-headSizePt},${headSizePt / 2} Z`, {
+      x: rect.xPt + rect.widthPt,
+      y: rect.yPt,
+      color,
+      opacity,
+    });
+  } else if (el.shapeKind === 'roundRect') {
+    pdfPage.drawSvgPath(roundedRectSvgPath(rect.widthPt, rect.heightPt, mmToPt(el.cornerRadius ?? 0)), {
+      x: rect.xPt,
+      y: rect.yPt + rect.heightPt,
+      color: el.fill !== 'transparent' ? hexToRgb(el.fill) : undefined,
+      borderColor: el.stroke !== 'transparent' ? hexToRgb(el.stroke) : undefined,
+      borderWidth: el.strokeWidth,
+      opacity,
+      borderOpacity: opacity,
+      rotate,
+    });
+  } else if (el.shapeKind === 'polygon') {
+    const sides = Math.max(3, Math.min(12, el.polygonSides ?? 5));
+    pdfPage.drawSvgPath(regularPolygonSvgPath(rect.widthPt, rect.heightPt, sides), {
+      x: rect.xPt,
+      y: rect.yPt + rect.heightPt,
+      color: el.fill !== 'transparent' ? hexToRgb(el.fill) : undefined,
+      borderColor: el.stroke !== 'transparent' ? hexToRgb(el.stroke) : undefined,
+      borderWidth: el.strokeWidth,
+      opacity,
+      borderOpacity: opacity,
+      rotate,
     });
   } else {
     pdfPage.drawRectangle({
@@ -312,6 +464,8 @@ function drawShapeElement(
       color: el.fill !== 'transparent' ? hexToRgb(el.fill) : undefined,
       borderColor: el.stroke !== 'transparent' ? hexToRgb(el.stroke) : undefined,
       borderWidth: el.strokeWidth,
+      opacity,
+      borderOpacity: opacity,
       rotate,
     });
   }

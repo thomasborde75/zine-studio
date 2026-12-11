@@ -38,6 +38,7 @@ export function renderPageThumbnailDataUrl(
     ctx.translate(x + w / 2, y + h / 2);
     if (el.rotation) ctx.rotate((el.rotation * Math.PI) / 180);
     ctx.translate(-w / 2, -h / 2);
+    ctx.globalAlpha = el.opacity ?? 1;
 
     if (el.type === 'image') {
       const img = getImage(el.assetId);
@@ -75,6 +76,7 @@ export function renderPageThumbnailDataUrl(
         ctx.fillRect(0, 0, w, h);
       }
     } else if (el.type === 'shape') {
+      const radius = (el.cornerRadius ?? 0) * scale;
       if (el.shapeKind === 'ellipse') {
         ctx.beginPath();
         ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
@@ -82,24 +84,70 @@ export function renderPageThumbnailDataUrl(
           ctx.fillStyle = el.fill;
           ctx.fill();
         }
-      } else if (el.shapeKind === 'line') {
+      } else if (el.shapeKind === 'polygon') {
+        const sides = Math.max(3, Math.min(12, el.polygonSides ?? 5));
+        const r = Math.min(w, h) / 2;
+        ctx.beginPath();
+        for (let i = 0; i < sides; i++) {
+          const angle = (i / sides) * Math.PI * 2 - Math.PI / 2;
+          const px = w / 2 + r * Math.cos(angle);
+          const py = h / 2 + r * Math.sin(angle);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        if (el.fill !== 'transparent') {
+          ctx.fillStyle = el.fill;
+          ctx.fill();
+        }
+      } else if (el.shapeKind === 'line' || el.shapeKind === 'arrow') {
         ctx.strokeStyle = el.stroke !== 'transparent' ? el.stroke : el.fill;
         ctx.lineWidth = Math.max(0.5, el.strokeWidth * scale);
         ctx.beginPath();
         ctx.moveTo(0, 0);
         ctx.lineTo(w, 0);
         ctx.stroke();
+        if (el.shapeKind === 'arrow') {
+          ctx.beginPath();
+          ctx.moveTo(w - 6, -3);
+          ctx.lineTo(w, 0);
+          ctx.lineTo(w - 6, 3);
+          ctx.stroke();
+        }
       } else if (el.fill !== 'transparent') {
         ctx.fillStyle = el.fill;
-        ctx.fillRect(0, 0, w, h);
+        if (el.shapeKind === 'roundRect' && radius > 0) {
+          const r = Math.min(radius, w / 2, h / 2);
+          ctx.beginPath();
+          ctx.moveTo(r, 0);
+          ctx.arcTo(w, 0, w, h, r);
+          ctx.arcTo(w, h, 0, h, r);
+          ctx.arcTo(0, h, 0, 0, r);
+          ctx.arcTo(0, 0, w, 0, r);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillRect(0, 0, w, h);
+        }
       }
     } else if (el.type === 'text') {
-      ctx.fillStyle = el.color || '#0c0c0c';
       const fontSizePx = Math.max(3, el.fontSize * scale * 1.333);
       ctx.font = `${el.italic ? 'italic ' : ''}${el.fontWeight} ${fontSizePx}px ${el.fontFamily}, sans-serif`;
       ctx.textBaseline = 'top';
       const text = el.uppercase ? el.text.toUpperCase() : el.text;
       const lineHeightPx = fontSizePx * el.lineHeight;
+      if (el.backgroundColor && el.backgroundColor !== 'transparent') {
+        ctx.fillStyle = el.backgroundColor;
+        ctx.fillRect(0, 0, w, h);
+      }
+      if (el.outlineWidth) {
+        ctx.strokeStyle = el.outlineColor ?? '#0c0c0c';
+        ctx.lineWidth = Math.max(0.5, el.outlineWidth * scale * 2);
+        text.split('\n').forEach((line, i) => {
+          if (i * lineHeightPx < h + lineHeightPx) ctx.strokeText(line, 0, i * lineHeightPx, w);
+        });
+      }
+      ctx.fillStyle = el.color || '#0c0c0c';
       text.split('\n').forEach((line, i) => {
         if (i * lineHeightPx < h + lineHeightPx) ctx.fillText(line, 0, i * lineHeightPx, w);
       });

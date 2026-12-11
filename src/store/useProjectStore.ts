@@ -70,6 +70,7 @@ interface ProjectState {
   applyPreset: (pageId: string, preset: LayoutPreset, assetIds: string[]) => void;
   setPageBackground: (pageId: string, color: string) => void;
   setPageGrain: (pageId: string, patch: Partial<Pick<PageBackground, 'grain' | 'grainIntensity'>>) => void;
+  setAllowOverflow: (allow: boolean) => void;
 
   undo: () => void;
   redo: () => void;
@@ -347,6 +348,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     commit(set, get, (p) =>
       withPage(p, pageId, (page) => ({ ...page, background: { ...page.background, ...patch } })),
     );
+  },
+
+  setAllowOverflow(allow) {
+    commit(set, get, (p) => ({ ...p, settings: { ...p.settings, allowOverflow: allow } }));
   },
 
   undo() {

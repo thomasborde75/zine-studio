@@ -6,6 +6,10 @@ import {
   MIN_PAGES,
   createEmptyPage,
   createEmptyProject,
+  normalizeProject,
+  type ShapeElement,
+  type TextElement,
+  type ZineProject,
 } from './types';
 
 describe('A5 page dimensions', () => {
@@ -48,5 +52,64 @@ describe('createEmptyPage', () => {
     const page = createEmptyPage();
     expect(page.elements).toHaveLength(0);
     expect(page.background.color).toBeTruthy();
+  });
+});
+
+describe('normalizeProject', () => {
+  it('defaults allowOverflow to false for projects saved before the setting existed', () => {
+    const project = createEmptyProject('x', 8);
+    // Simulate an older saved project missing the field entirely.
+    delete (project.settings as Partial<typeof project.settings>).allowOverflow;
+    const normalized = normalizeProject(project as ZineProject);
+    expect(normalized.settings.allowOverflow).toBe(false);
+  });
+
+  it('backfills opacity and new shape/text fields for elements saved before they existed', () => {
+    const project = createEmptyProject('x', 8);
+    const shape: ShapeElement = {
+      id: 's1',
+      type: 'shape',
+      shapeKind: 'roundRect',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      rotation: 0,
+      zIndex: 0,
+      fill: '#fff',
+      stroke: 'transparent',
+      strokeWidth: 0,
+    };
+    const text: TextElement = {
+      id: 't1',
+      type: 'text',
+      text: 'hi',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      rotation: 0,
+      zIndex: 1,
+      fontFamily: 'Inter',
+      fontWeight: 400,
+      fontSize: 12,
+      letterSpacing: 0,
+      lineHeight: 1,
+      align: 'left',
+      italic: false,
+      uppercase: false,
+      color: '#000',
+    };
+    project.pages[0].elements = [shape, text];
+    const normalized = normalizeProject(project);
+    const normShape = normalized.pages[0].elements[0] as ShapeElement;
+    const normText = normalized.pages[0].elements[1] as TextElement;
+    expect(normShape.opacity).toBe(1);
+    expect(normShape.cornerRadius).toBe(0);
+    expect(normShape.polygonSides).toBe(5);
+    expect(normText.opacity).toBe(1);
+    expect(normText.backgroundColor).toBe('transparent');
+    expect(normText.outlineWidth).toBe(0);
+    expect(normText.shadowColor).toBe('transparent');
   });
 });

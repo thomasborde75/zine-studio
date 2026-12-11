@@ -47,6 +47,7 @@ export interface BaseElement {
   zIndex: number;
   locked?: boolean;
   name?: string;
+  opacity?: number; // 0..1, defaults to 1 (see normalizeProject)
 }
 
 export interface ImageElement extends BaseElement {
@@ -80,9 +81,19 @@ export interface TextElement extends BaseElement {
   italic: boolean;
   uppercase: boolean;
   color: string;
+  /** Solid chip behind the text block; 'transparent' = none (default). */
+  backgroundColor?: string;
+  /** Faux-stroke outline drawn around each glyph; 0 width = none. */
+  outlineColor?: string;
+  outlineWidth?: number; // mm, 0 = none
+  /** Drop-shadow / overprint effect behind the text. */
+  shadowColor?: string;
+  shadowBlur?: number; // px-ish blur radius, 0 = hard-edged
+  shadowOffsetX?: number; // mm
+  shadowOffsetY?: number; // mm
 }
 
-export type ShapeKind = 'rect' | 'ellipse' | 'line';
+export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'line' | 'arrow' | 'polygon';
 
 export interface ShapeElement extends BaseElement {
   type: 'shape';
@@ -90,7 +101,9 @@ export interface ShapeElement extends BaseElement {
   fill: string;
   stroke: string;
   strokeWidth: number;
-  points?: number[]; // for 'line'
+  points?: number[]; // for 'line' and 'arrow'
+  cornerRadius?: number; // mm, for 'roundRect'
+  polygonSides?: number; // 3..12, for 'polygon' (default 5)
 }
 
 export type ZineElement = ImageElement | TextElement | ShapeElement;
@@ -122,6 +135,11 @@ export interface PrintSettings {
 
 export interface ProjectSettings {
   print: PrintSettings;
+  /** When false (default), elements are clipped to their own page's
+   * bounds and an overflow warning is shown if one is dragged/resized
+   * past the edge — see PageCanvas. Toggle on to intentionally compose
+   * bleeding/overflowing layouts across a spread. */
+  allowOverflow: boolean;
 }
 
 export interface ZineProject {
@@ -174,7 +192,7 @@ export function createEmptyProject(name = 'Untitled Zine', pageCount = 8): ZineP
     createdAt: now,
     updatedAt: now,
     pages,
-    settings: { print: defaultPrintSettings() },
+    settings: { print: defaultPrintSettings(), allowOverflow: false },
   };
 }
 
@@ -195,12 +213,34 @@ export function normalizeProject(project: ZineProject): ZineProject {
         grain: page.background?.grain ?? false,
         grainIntensity: page.background?.grainIntensity ?? 40,
       },
-      elements: page.elements.map((el) =>
-        el.type === 'image' ? { ...el, fitMode: el.fitMode ?? 'contain' } : el,
-      ),
+      elements: page.elements.map((el) => {
+        const base = { ...el, opacity: el.opacity ?? 1 };
+        if (base.type === 'image') return { ...base, fitMode: base.fitMode ?? 'contain' };
+        if (base.type === 'shape') {
+          return {
+            ...base,
+            cornerRadius: base.cornerRadius ?? 0,
+            polygonSides: base.polygonSides ?? 5,
+          };
+        }
+        if (base.type === 'text') {
+          return {
+            ...base,
+            backgroundColor: base.backgroundColor ?? 'transparent',
+            outlineColor: base.outlineColor ?? '#0c0c0c',
+            outlineWidth: base.outlineWidth ?? 0,
+            shadowColor: base.shadowColor ?? 'transparent',
+            shadowBlur: base.shadowBlur ?? 0,
+            shadowOffsetX: base.shadowOffsetX ?? 0,
+            shadowOffsetY: base.shadowOffsetY ?? 0,
+          };
+        }
+        return base;
+      }),
     })),
     settings: {
       print: { ...defaultPrintSettings(), ...project.settings?.print },
+      allowOverflow: project.settings?.allowOverflow ?? false,
     },
   };
 }

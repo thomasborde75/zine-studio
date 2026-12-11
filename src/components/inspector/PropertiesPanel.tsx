@@ -2,6 +2,7 @@ import { useProjectStore } from '../../store/useProjectStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { FONT_CATEGORIES } from '../../constants/fonts';
 import { computeImageFit } from '../../utils/imageFit';
+import { isElementOverflowingPage } from '../../utils/elementBounds';
 import type { ImageElement, ShapeElement, TextElement, ZineElement } from '../../models/types';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -142,7 +143,24 @@ export default function PropertiesPanel() {
                 onChange={(e) => patch({ rotation: Number(e.target.value) })}
               />
             </Field>
+            <Field label={`Opacity (${Math.round((el.opacity ?? 1) * 100)}%)`}>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={el.opacity ?? 1}
+                onChange={(e) => patch({ opacity: Number(e.target.value) })}
+                className="w-full"
+              />
+            </Field>
           </div>
+
+          {isElementOverflowingPage(el) && (
+            <p className="text-[9px] font-mono-plex uppercase tracking-wide text-risograph-pink border border-risograph-pink px-2 py-1 mt-2">
+              ⚠ This element crosses the page edge
+            </p>
+          )}
 
           <div className="flex gap-2 my-3">
             <button
@@ -156,6 +174,15 @@ export default function PropertiesPanel() {
               onClick={() => reorderElementZ(page.id, el.id, 'down')}
             >
               Send back
+            </button>
+            <button
+              className={`flex-1 border text-[10px] font-mono-plex uppercase py-1.5 ${
+                el.locked ? 'border-risograph-pink text-risograph-pink' : 'border-panel-border hover:border-paper'
+              }`}
+              onClick={() => patch({ locked: !el.locked })}
+              title={el.locked ? 'Unlock to move/resize again' : 'Lock in place to avoid accidental moves'}
+            >
+              {el.locked ? 'Unlock' : 'Lock'}
             </button>
           </div>
 
@@ -297,6 +324,106 @@ function TextControls({
           />
           Uppercase
         </label>
+      </div>
+
+      <div className="border-t border-panel-border pt-3 mt-3">
+        <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">
+          Background chip
+        </p>
+        <div className="flex gap-2 mb-3">
+          <label className="flex items-center gap-1.5 text-[10px] font-mono-plex uppercase">
+            <input
+              type="checkbox"
+              checked={!!el.backgroundColor && el.backgroundColor !== 'transparent'}
+              onChange={(e) => patch({ backgroundColor: e.target.checked ? '#ff3366' : 'transparent' })}
+            />
+            Enabled
+          </label>
+          {el.backgroundColor && el.backgroundColor !== 'transparent' && (
+            <input
+              type="color"
+              className="flex-1 h-6 bg-ink border border-panel-border"
+              value={el.backgroundColor}
+              onChange={(e) => patch({ backgroundColor: e.target.value })}
+            />
+          )}
+        </div>
+
+        <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">Outline</p>
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <Field label="Width (mm)">
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              className={inputCls}
+              value={el.outlineWidth ?? 0}
+              onChange={(e) => patch({ outlineWidth: Number(e.target.value) })}
+            />
+          </Field>
+          <Field label="Color">
+            <input
+              type="color"
+              className="w-full h-8 bg-ink border border-panel-border"
+              value={el.outlineColor ?? '#0c0c0c'}
+              onChange={(e) => patch({ outlineColor: e.target.value })}
+            />
+          </Field>
+        </div>
+
+        <p className="text-[10px] font-mono-plex uppercase tracking-wide text-muted mb-2">
+          Shadow / overprint
+        </p>
+        <div className="flex gap-2 mb-2">
+          <label className="flex items-center gap-1.5 text-[10px] font-mono-plex uppercase">
+            <input
+              type="checkbox"
+              checked={!!el.shadowColor && el.shadowColor !== 'transparent'}
+              onChange={(e) => patch({ shadowColor: e.target.checked ? '#ff3366' : 'transparent' })}
+            />
+            Enabled
+          </label>
+          {el.shadowColor && el.shadowColor !== 'transparent' && (
+            <input
+              type="color"
+              className="flex-1 h-6 bg-ink border border-panel-border"
+              value={el.shadowColor}
+              onChange={(e) => patch({ shadowColor: e.target.value })}
+            />
+          )}
+        </div>
+        {el.shadowColor && el.shadowColor !== 'transparent' && (
+          <div className="grid grid-cols-3 gap-2">
+            <Field label="Offset X">
+              <input
+                type="number"
+                step={0.5}
+                className={inputCls}
+                value={el.shadowOffsetX ?? 0}
+                onChange={(e) => patch({ shadowOffsetX: Number(e.target.value) })}
+              />
+            </Field>
+            <Field label="Offset Y">
+              <input
+                type="number"
+                step={0.5}
+                className={inputCls}
+                value={el.shadowOffsetY ?? 0}
+                onChange={(e) => patch({ shadowOffsetY: Number(e.target.value) })}
+              />
+            </Field>
+            <Field label="Blur">
+              <input
+                type="number"
+                min={0}
+                step={1}
+                className={inputCls}
+                value={el.shadowBlur ?? 0}
+                onChange={(e) => patch({ shadowBlur: Number(e.target.value) })}
+              />
+            </Field>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -554,6 +681,31 @@ function ShapeControls({
           />
         </Field>
       </div>
+      {el.shapeKind === 'roundRect' && (
+        <Field label="Corner radius (mm)">
+          <input
+            type="number"
+            min={0}
+            step={0.5}
+            className={inputCls}
+            value={el.cornerRadius ?? 4}
+            onChange={(e) => patch({ cornerRadius: Number(e.target.value) })}
+          />
+        </Field>
+      )}
+      {el.shapeKind === 'polygon' && (
+        <Field label={`Sides (${el.polygonSides ?? 5})`}>
+          <input
+            type="range"
+            min={3}
+            max={12}
+            step={1}
+            value={el.polygonSides ?? 5}
+            onChange={(e) => patch({ polygonSides: Number(e.target.value) })}
+            className="w-full"
+          />
+        </Field>
+      )}
     </div>
   );
 }

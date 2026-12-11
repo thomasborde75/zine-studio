@@ -88,6 +88,7 @@ export default function ImageElementView({
       width={mmToPx(element.width, zoom)}
       height={mmToPx(element.height, zoom)}
       rotation={element.rotation}
+      opacity={element.opacity ?? 1}
       draggable={!element.locked}
       onClick={onSelect}
       onTap={onSelect}

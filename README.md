@@ -29,7 +29,24 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
   (with a grab/grabbing cursor affordance), and a Delete/Backspace keyboard
   shortcut to remove the selected element(s) (safely ignored while typing
   in a text field). A "Delete this page" button in the toolbar deletes the
-  current page without needing to hover its thumbnail.
+  current page without needing to hover its thumbnail. Every element also
+  has an **opacity** slider and a **lock** toggle (locked elements can't be
+  dragged/resized by accident).
+- **Page containment**: by default every element is clipped to its own
+  page's bounds, so dragging/resizing a photo near an edge can never
+  silently bleed onto the neighbouring page in spread view. An element
+  that crosses the page edge is flagged with a discreet red dashed outline
+  and a warning in the inspector. A toolbar toggle ("Overflow:
+  confined/free") lets you turn containment off per-project for
+  deliberate bleed compositions — see `src/utils/elementBounds.ts`.
+- **Shapes**: rectangle, rounded rectangle, circle/ellipse, line, arrow and
+  polygon (3-12 sides, adjustable), grouped under one "+ Shapes" tool with
+  opacity, stroke, corner radius and polygon-sides controls.
+- **Richer text tool**: in addition to font/weight/size/spacing/line-height/
+  alignment/italic/uppercase, text blocks now support a solid **background
+  chip**, a faux-stroke **outline**, and a **drop shadow/overprint** effect
+  (offset + blur), plus free rotation and opacity — all rendered
+  identically on-screen, in page thumbnails and in both PDF exports.
 - **Photo placement respects real proportions**: every image defaults to a
   **Fit (contain)** mode — the whole photo is always shown at its true
   aspect ratio, never stretched or auto-cropped, letterboxed/pillarboxed
@@ -74,13 +91,14 @@ PDF and a correctly-imposed, saddle-stitch print PDF — all tested.
     saddle-stitch printing via a dedicated, unit-tested imposition
     algorithm, with configurable margins, optional crop marks, a duplex
     setting (short-edge/long-edge), and an auto-generated instructions page.
-- **92 automated tests** (Vitest) covering page dimensions, element
-  positioning, undo/redo, project/image persistence (IndexedDB), reading
-  PDF export, the imposition algorithm (8/12/16/24/48-page booklets,
-  structural invariants, duplex modes), font resolution (including the SPA
-  fallback bug and the dynamic Google Fonts embedding below), the shared
-  image cache, library/page thumbnail rendering, store structural sharing,
-  and image fit/placement logic.
+- **108 automated tests** (Vitest) covering page dimensions, element
+  positioning, overflow/page-containment geometry, undo/redo,
+  project/image persistence (IndexedDB), reading PDF export, the
+  imposition algorithm (8/12/16/24/48-page booklets, structural
+  invariants, duplex modes), font resolution (including the SPA fallback
+  bug and the dynamic Google Fonts embedding below), the shared image
+  cache, library/page thumbnail rendering, store structural sharing, and
+  image fit/placement logic.
 - **Auto-fit page zoom**: the editor automatically computes a zoom level
   that fits the current page (or spread) snugly in the available canvas
   area whenever the window is resized or the view mode changes, instead of

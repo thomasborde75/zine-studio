@@ -1,5 +1,5 @@
 import Konva from 'konva';
-import { Ellipse, Line, Rect } from 'react-konva';
+import { Arrow, Ellipse, Line, Rect, RegularPolygon } from 'react-konva';
 import type { ShapeElement } from '../../../models/types';
 import { mmToPx } from '../../../utils/units';
 
@@ -24,10 +24,25 @@ export default function ShapeElementView({
   onDragMove,
   onDragEnd,
 }: Props) {
+  // Konva's Ellipse and RegularPolygon position their x/y at the shape's
+  // *center* (Konva calls this "centroid" positioning), unlike Rect/Line
+  // which position x/y at the top-left/start point. The zine data model
+  // always stores el.x/el.y as the frame's top-left (see models/types.ts),
+  // matching the PDF exporter and the page-thumbnail renderer — so for
+  // centroid shapes we convert at the three boundaries (render, drag end,
+  // transform end) to keep that contract intact instead of silently
+  // drifting the stored position by half the frame's size on every edit.
+  const isCentroid = element.shapeKind === 'ellipse' || element.shapeKind === 'polygon';
+  const widthPx = mmToPx(element.width, zoom);
+  const heightPx = mmToPx(element.height, zoom);
+  const posX = isCentroid ? mmToPx(element.x + element.width / 2, zoom) : mmToPx(element.x, zoom);
+  const posY = isCentroid ? mmToPx(element.y + element.height / 2, zoom) : mmToPx(element.y, zoom);
+
   const common = {
-    x: mmToPx(element.x, zoom),
-    y: mmToPx(element.y, zoom),
+    x: posX,
+    y: posY,
     rotation: element.rotation,
+    opacity: element.opacity ?? 1,
     draggable: !element.locked,
     stroke: isSelected ? '#ff3366' : element.stroke,
     strokeWidth: isSelected ? Math.max(1.5, element.strokeWidth) : element.strokeWidth,
@@ -49,7 +64,13 @@ export default function ShapeElementView({
     onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
       const container = e.target.getStage()?.container();
       if (container) container.style.cursor = 'grab';
-      onChange({ x: e.target.x() / (4 * zoom), y: e.target.y() / (4 * zoom) });
+      const x = isCentroid
+        ? e.target.x() / (4 * zoom) - element.width / 2
+        : e.target.x() / (4 * zoom);
+      const y = isCentroid
+        ? e.target.y() / (4 * zoom) - element.height / 2
+        : e.target.y() / (4 * zoom);
+      onChange({ x, y });
       onDragEnd?.();
     },
     onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
@@ -58,11 +79,15 @@ export default function ShapeElementView({
       const scaleY = node.scaleY();
       node.scaleX(1);
       node.scaleY(1);
+      const newWidth = Math.max(2, element.width * scaleX);
+      const newHeight = Math.max(2, element.height * scaleY);
+      const x = isCentroid ? node.x() / (4 * zoom) - newWidth / 2 : node.x() / (4 * zoom);
+      const y = isCentroid ? node.y() / (4 * zoom) - newHeight / 2 : node.y() / (4 * zoom);
       onChange({
-        x: node.x() / (4 * zoom),
-        y: node.y() / (4 * zoom),
-        width: Math.max(2, (element.width * scaleX)),
-        height: Math.max(2, (element.height * scaleY)),
+        x,
+        y,
+        width: newWidth,
+        height: newHeight,
         rotation: node.rotation(),
       });
     },
@@ -73,8 +98,20 @@ export default function ShapeElementView({
       <Ellipse
         ref={registerRef as never}
         {...common}
-        radiusX={mmToPx(element.width, zoom) / 2}
-        radiusY={mmToPx(element.height, zoom) / 2}
+        radiusX={widthPx / 2}
+        radiusY={heightPx / 2}
+        fill={element.fill}
+      />
+    );
+  }
+
+  if (element.shapeKind === 'polygon') {
+    return (
+      <RegularPolygon
+        ref={registerRef as never}
+        {...common}
+        sides={Math.max(3, Math.min(12, element.polygonSides ?? 5))}
+        radius={Math.min(widthPx, heightPx) / 2}
         fill={element.fill}
       />
     );
@@ -90,13 +127,28 @@ export default function ShapeElementView({
     );
   }
 
+  if (element.shapeKind === 'arrow') {
+    return (
+      <Arrow
+        ref={registerRef as never}
+        {...common}
+        points={(element.points ?? [0, 0, element.width, 0]).map((p) => mmToPx(p, zoom))}
+        pointerLength={Math.max(6, mmToPx(4, zoom))}
+        pointerWidth={Math.max(6, mmToPx(4, zoom))}
+        fill={element.stroke !== 'transparent' ? element.stroke : element.fill}
+      />
+    );
+  }
+
   return (
     <Rect
       ref={registerRef as never}
       {...common}
-      width={mmToPx(element.width, zoom)}
-      height={mmToPx(element.height, zoom)}
+      width={widthPx}
+      height={heightPx}
+      cornerRadius={element.shapeKind === 'roundRect' ? mmToPx(element.cornerRadius ?? 4, zoom) : 0}
       fill={element.fill}
     />
   );
 }
+

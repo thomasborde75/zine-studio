@@ -7,6 +7,7 @@ import { A5_HEIGHT_MM, A5_WIDTH_MM, type ZineElement } from '../../models/types'
 import { mmToPx } from '../../utils/units';
 import { createGrainTileImage } from '../../utils/grainTexture';
 import { computeSizeSnap, computeSnapPosition, type SnapGuides } from '../../utils/snapping';
+import { computeElementBoundsMm, isElementOverflowingPage } from '../../utils/elementBounds';
 import ImageElementView from './elements/ImageElementView';
 import TextElementView from './elements/TextElementView';
 import ShapeElementView from './elements/ShapeElementView';
@@ -136,6 +137,7 @@ export default function PageCanvas() {
 
   if (!project || pagesToShow.length === 0) return null;
 
+  const allowOverflow = project.settings.allowOverflow;
   const pageWidthPx = mmToPx(A5_WIDTH_MM, zoom);
   const pageHeightPx = mmToPx(A5_HEIGHT_MM, zoom);
   const stageWidth = pagesToShow.length * pageWidthPx + (pagesToShow.length - 1) * PAGE_GAP_PX;
@@ -252,7 +254,7 @@ export default function PageCanvas() {
           isSelected={isSelected}
           onSelect={onSelect}
           onChange={(patch) => updateElement(pageId, el.id, applySizeSnap(pageId, el.id, patch))}
-          registerRef={registerRef as (n: Konva.Text | null) => void}
+          registerRef={registerRef as (n: Konva.Group | null) => void}
           onDragMove={onDragMove}
           onDragEnd={clearSnapGuides}
         />
@@ -308,15 +310,57 @@ export default function PageCanvas() {
               strokeWidth={1}
             />
           ))}
-          {pagesToShow.map((page, pIdx) =>
-            [...page.elements]
-              .sort((a, b) => a.zIndex - b.zIndex)
-              .map((el) => (
-                <GroupOffset key={el.id} offsetX={pIdx * (pageWidthPx + PAGE_GAP_PX)}>
-                  {renderElement(page.id, el, pIdx)}
-                </GroupOffset>
-              )),
-          )}
+          {pagesToShow.map((page, pIdx) => {
+            const offsetX = pIdx * (pageWidthPx + PAGE_GAP_PX);
+            return (
+              <Group
+                key={`elements-${page.id}`}
+                x={offsetX}
+                // Confines every element's visible pixels to its own page
+                // bounds by default, so dropping/resizing a photo near an
+                // edge can never silently bleed onto the neighbouring page
+                // in spread view. Toggled off project-wide via the
+                // "Overflow" button in the toolbar for deliberate bleed
+                // compositions.
+                clipFunc={
+                  allowOverflow
+                    ? undefined
+                    : (ctx) => {
+                        ctx.rect(0, 0, pageWidthPx, pageHeightPx);
+                      }
+                }
+              >
+                {[...page.elements]
+                  .sort((a, b) => a.zIndex - b.zIndex)
+                  .map((el) => renderElement(page.id, el, pIdx))}
+              </Group>
+            );
+          })}
+          {/* Discreet red dashed outline on any element whose frame crosses
+              its page's edge — shown regardless of the clip toggle, so the
+              user always notices an overflow even while "Overflow: free"
+              is active and nothing is visually clipped. */}
+          {pagesToShow.map((page, pIdx) => {
+            const offsetX = pIdx * (pageWidthPx + PAGE_GAP_PX);
+            return page.elements
+              .filter((el) => isElementOverflowingPage(el))
+              .map((el) => {
+                const b = computeElementBoundsMm(el);
+                return (
+                  <Rect
+                    key={`overflow-${el.id}`}
+                    x={offsetX + mmToPx(b.minX, zoom)}
+                    y={mmToPx(b.minY, zoom)}
+                    width={mmToPx(b.maxX - b.minX, zoom)}
+                    height={mmToPx(b.maxY - b.minY, zoom)}
+                    stroke="#ff3366"
+                    strokeWidth={1.5}
+                    dash={[6, 4]}
+                    listening={false}
+                  />
+                );
+              });
+          })}
           {pagesToShow.map(
             (page, pIdx) =>
               page.background.grain &&
@@ -366,19 +410,5 @@ export default function PageCanvas() {
       </Stage>
       </div>
     </div>
-  );
-}
-
-/**
- * Thin wrapper that offsets a single child node horizontally by `offsetX`
- * without introducing a nested Konva.Group coordinate space mismatch for
- * drag/transform math (children still compute positions in page-local mm).
- */
-function GroupOffset({ offsetX, children }: { offsetX: number; children: React.ReactNode }) {
-  if (offsetX === 0) return <>{children}</>;
-  return (
-    <Group x={offsetX} listening>
-      {children}
-    </Group>
   );
 }
